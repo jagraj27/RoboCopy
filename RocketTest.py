@@ -242,26 +242,36 @@ class RocketTest:
             self.trading_strategy()
 
     def test_trade(self, currentvalue, tradeDirection):
-        if tradeDirection == self.buy_enum and self.buy_current_status == 0 and self.sell_current_status == 0:
+        if self.buy_current_status > 0 or self.sell_current_status > 0:
+            return None
+        if tradeDirection == self.buy_enum:
+            print("🔼 BUY signal!")
+            # print(currentvalue)
             self.buy_current_status = currentvalue
-        elif tradeDirection == self.sell_enum and self.buy_current_status == 0 and self.sell_current_status == 0:
+        elif tradeDirection == self.sell_enum:
+            print("🔽 SELL signal!")
+            # print(currentvalue)
             self.sell_current_status = currentvalue
 
 # this function must be modified for different currency pairs
     def checkPipDifference(self, currentvalue):
         if(self.buy_current_status > 0):
-            return abs(self.buy_current_status - currentvalue) / 0.0001
+            # print('self.buy_current_status - currentvalue')
+            # print(self.buy_current_status - currentvalue)
+            return (self.buy_current_status - currentvalue) / 0.0001
 
-        if(self.sell_current_status):
-            return abs(currentvalue - self.sell_current_status) / 0.0001
+        if(self.sell_current_status > 0):
+            # print('currentvalue - self.sell_current_status')
+            # print(currentvalue - self.sell_current_status)
+            return (currentvalue - self.sell_current_status) / 0.0001
         
         return None
         
     def exitTrade(self, currentvalue, difference):
-        if (difference > 0 and difference >= 2) or (difference < 0 and difference <= -4) and self.buy_current_status > 0:
+        if (difference > 0 and difference >= 1) or (difference < 0 and abs(difference) >= 3) and self.buy_current_status > 0:
                 self.buy_current_status = 0
                 self.total_pip_profit += difference
-        elif (difference > 0 and difference >= 2) or (difference < 0 and difference <= -4) and self.sell_current_status > 0:
+        elif (difference > 0 and difference >= 1) or (difference < 0 and abs(difference) >= 3) and self.sell_current_status > 0:
                 self.sell_current_status = 0
                 self.total_pip_profit += difference
         else:
@@ -274,6 +284,8 @@ class RocketTest:
                 # sys.exit()
             if(difference):                
                 self.exitTrade(currentvalue,difference)
+            print('difference')
+            print(difference)
             print('totalpipprofit')
             print(self.total_pip_profit)
 
@@ -283,9 +295,11 @@ class RocketTest:
         tickdata_in['completeTime'] = pd.to_datetime(tickdata_in['date'] + ' ' + tickdata_in['time'])
         tickdata_in.set_index('completeTime', inplace=True)
 
+        
         # Only select the last 2 hours
-        cutoff_time = tickdata_in.index.max() - pd.DateOffset(hours=1)
+        cutoff_time = tickdata_in.index.max() - pd.DateOffset(days=3)
         tickdata = tickdata_in[tickdata_in.index >= cutoff_time]
+        
 
         # Resample to 1-minute data
         minute_data = tickdata.resample('1min').agg({
@@ -306,7 +320,7 @@ class RocketTest:
 
         tick_df = tickdata.reset_index()
         last_valid_tick = None
-
+        
         for _, tick in tick_df.iterrows():
             current_time = tick['completeTime']
             past_30_min = tick_df[
