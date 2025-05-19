@@ -12,6 +12,7 @@ import sys
 import os
 import connection
 from decimal import Decimal, ROUND_DOWN
+import joblib
 
 
 class RockPaper:
@@ -25,6 +26,8 @@ class RockPaper:
 
     total_pip_profit = 0
 
+    
+
 
     def __init__(self):
         # print(os.getcwd())
@@ -37,6 +40,8 @@ class RockPaper:
         # Define the currency pair you want to trade
         self.instrument = connection.currency_pair_global
         self.pip_value = connection.pip_values[connection.currency_pair_global]
+        self.model = joblib.load("trade_direction_model.pkl")
+        self.features = ['rsi', 'ema_10', 'ema_30', 'bb_upper', 'bb_lower', 'candle_size', 'price_vs_ema', 'momentum']   
 
     # Function to get historical data for the currency pair
     def get_historical_data(self, instrument, count=50, granularity='M1'): # jagraj comment : changed granualarity from M1 -> S10
@@ -83,7 +88,7 @@ class RockPaper:
     # Function to calculate Bollinger Bands
     def calculate_bollinger_bands(self, data, window=10, num_std_dev=2):
         # sma = self.calculate_sma(data, window) //commented this code because I want to use ema instead of sma for bollinger bands date : 30 april 2025
-        sma = self.calculate_ema(data) # to use ema for calculation date : 30 april 2025
+        sma = self.calculate_sma(data) # to use ema for calculation date : 30 april 2025
         rolling_std = data['close'].rolling(window=window).std()
         upper_band = sma + (rolling_std * num_std_dev)
         lower_band = sma - (rolling_std * num_std_dev)
@@ -91,8 +96,8 @@ class RockPaper:
 
     # Function to place an order (Buy or Sell)
     def place_order(self,order_type, units, currentprice):
-        takeprofit = self.calculateTakeProfit(order_type, 5, currentprice)
-        stoploss = self.calculateStopLoss(order_type, 2, currentprice)
+        takeprofit = self.calculateTakeProfit(order_type, 8, currentprice)
+        stoploss = self.calculateStopLoss(order_type, 4, currentprice)
         # print(takeprofit)
         # print(stoploss)
         # print(currentprice)
@@ -236,6 +241,9 @@ class RockPaper:
         # sys.exit('stopped')
         upper_band, lower_band = self.calculate_bollinger_bands(data)
 
+        
+        # return
+
         ema_short = self.calculate_ema(data, 'close', 10)
         ema_long = self.calculate_ema(data, 'close', 30)
         ema = self.calculate_ema(data, 'close', 20)
@@ -248,9 +256,34 @@ class RockPaper:
         lb = lower_band.iloc[-1]
         ub = upper_band.iloc[-1]
         rsi = ema_rsi.iloc[-1]
+        bollingerbandwidthinpips = ((ub - lb)/self.pip_value)
+        ema_short_now = ema_short.iloc[-1]
+        ema_long_now = ema_long.iloc[-1]
+        ema_short_prev = ema_short.iloc[-2]
+        ema_long_prev = ema_long.iloc[-2]
+        # Price action features
+        candle_size = (data['high'].iloc[-1] - data['low'].iloc[-1])
+        price_vs_ema = (data['close'].iloc[-1] - ema_short_now)
+        momentum = (data['close'].iloc[-1] - data['open'].iloc[-1]) / data['open'].iloc[-1]
         print('current_price =>', current_price)
         print('upper_band =>', ub)
         print('lower_band=>', lb)
+        print('bollingerbandwidthinpips', bollingerbandwidthinpips)
+
+        input_data = pd.DataFrame([{
+        'rsi': rsi,
+        'ema_10': ema_short_now,
+        'ema_30': ema_long_now,
+        'bb_upper': ub,
+        'bb_lower': lb,
+        'candle_size' : candle_size,
+        'price_vs_ema' : price_vs_ema,
+        'momentum' : momentum,
+        }])[self.features]
+
+        prediction = self.model.predict(input_data)[0]
+        print("🤖 ML Prediction:", "UP" if prediction == 1 else "DOWN")
+        
         # return
         # self.calculate_trade(current_price)
 
@@ -260,13 +293,13 @@ class RockPaper:
         # sys.exit()
         
         # Check buy/sell conditions
-        if current_price < lb and rsi < 40:
+        if prediction == 1:
             self.test_trade(current_price,self.buy_enum)
             # print(current_price)
             # print(lower_band.iloc[-1])
             # print(ema_rsi.iloc[-1])
             # print("🔼 BUY signal!")
-        elif current_price > ub and rsi > 60:
+        elif prediction == 0:
             self.test_trade(current_price,self.sell_enum)
             # print(current_price)
             # print(lower_band.iloc[-1])
