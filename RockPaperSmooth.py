@@ -13,6 +13,7 @@ import os
 import connection
 from decimal import Decimal, ROUND_DOWN
 import joblib
+import sqlite3
 
 
 class RockPaper:
@@ -25,6 +26,16 @@ class RockPaper:
     active_order = 0
 
     total_pip_profit = 0
+
+    takeProfitPips = 8
+    stopLossPips = takeProfitPips / 2
+
+    order_status = {
+        0 : "DEFAULT",
+        1 : "PENDING",
+        2 : "COMPLETE",
+        3 : "DELETED",
+    }
 
     
 
@@ -61,13 +72,14 @@ class RockPaper:
                 'high': float(candle['mid']['h']),
                 'low': float(candle['mid']['l']),
                 'open': float(candle['mid']['o']),
+                'complete': candle['complete'],
             })
         return pd.DataFrame(prices)
 
     # Function to place an order (Buy or Sell)
     def place_order(self,order_type, units, currentprice):
-        takeprofit = self.calculateTakeProfit(order_type, 10, currentprice)
-        stoploss = self.calculateStopLoss(order_type, 5, currentprice)
+        takeprofit = self.calculateTakeProfit(order_type, self.takeProfitPips, currentprice)
+        stoploss = self.calculateStopLoss(order_type, self.stopLossPips, currentprice)
         # print(takeprofit)
         # print(stoploss)
         # print(currentprice)
@@ -150,6 +162,7 @@ class RockPaper:
             print("🔼 BUY signal!")
             # print(currentvalue)
             resp = self.place_order('buy', 10000, currentvalue)  # Buy 1000 units
+            self.insert_order(int(resp['lastTransactionID']),self.instrument,10000, currentvalue, self.buy_enum, 1)
             print(resp)
             self.active_order = int(resp['lastTransactionID']) if (int(resp['lastTransactionID']) > 0) else 0
             print('lasttransactionid')
@@ -159,6 +172,7 @@ class RockPaper:
             print("🔽 SELL signal!")
             # print(currentvalue)
             resp = self.place_order('sell', 10000, currentvalue)  # Buy 1000 units
+            self.insert_order(int(resp['lastTransactionID']),self.instrument,10000, currentvalue, self.buy_enum, 1)
             print(resp)
             self.active_order = int(resp['lastTransactionID']) if (int(resp['lastTransactionID']) > 0) else 0
             print('lasttransactionid')
@@ -242,14 +256,21 @@ class RockPaper:
         avg_slope = sum(slopes) / len(slopes) if slopes else 0
         return avg_slope
 
-    def confirm_volume(self, df, volume_multiplier=1.5, lookback=10):
+    def confirm_volume(self, df, volume_multiplier=1, lookback=10):
         recent_volume = df['volume'].iloc[-1]
         avg_volume = df['volume'].iloc[-lookback:].mean()
+        # print ("recent_volume", recent_volume)
+        # print ("avg_volume", avg_volume)
+        # print ("avg_volume * volume_multiplier", avg_volume * volume_multiplier)
         return recent_volume > avg_volume * volume_multiplier
     
 
     # Define the trading strategy using SMA and Bollinger Bands
     def trading_strategy(self):
+        dayData = self.get_historical_data(self.instrument, count=2, granularity='D')
+        yesterday_high = dayData['high'].iloc[-2]
+        yesterday_low = dayData['low'].iloc[-2]
+
         data = self.get_historical_data(self.instrument, count=600, granularity='M5')
 
         ema_rsi = self.calculate_rsi(data)
@@ -276,17 +297,25 @@ class RockPaper:
         # sys.exit()
 
         current_price = data['close'].iloc[-1]
+
+        pip_difference_up = (yesterday_high - current_price) / self.pip_value
+        pip_difference_down = (current_price - yesterday_low) / self.pip_value
+
         rsi = ema_rsi.iloc[-1]
+
+        print(f"Instrument: {self.instrument} | avg_slope21: {avg_slope21} | avg_slope50: {avg_slope50} | avg_slope200: {avg_slope200} | "
+      f"smma21: {smma21.iloc[-1]} | smma50: {smma50.iloc[-1]} | smma200: {smma200.iloc[-1]} | RSI: {rsi} | confirm_volume: {confirm_volume} |"
+      f"current_price: {current_price}")
         
-        print('avg_slope21 =>', avg_slope21)
-        print('avg_slope50 =>', avg_slope50)
-        print('avg_slope200=>', avg_slope200)
+        # print('avg_slope21 =>', avg_slope21)
+        # print('avg_slope50 =>', avg_slope50)
+        # print('avg_slope200=>', avg_slope200)
 
-        print('smma21 =>', smma21.iloc[-1])
-        print('smma50 =>', smma50.iloc[-1])
-        print('smma200=>', smma200.iloc[-1])
+        # print('smma21 =>', smma21.iloc[-1])
+        # print('smma50 =>', smma50.iloc[-1])
+        # print('smma200=>', smma200.iloc[-1])
 
-        print('current_price =>', current_price)
+        # print('current_price =>', current_price)
 
         # plt.plot(smma21)
         # plt.title("SMMA 21")
@@ -317,29 +346,46 @@ class RockPaper:
 
         # print('detect_bullish_patterns =>',detect_bullish_patterns)
         # print('detect_bearish_patterns =>',detect_bearish_patterns)
-        if (current_price > smma21.iloc[-1] > smma50.iloc[-1] > smma200.iloc[-1]) and avg_slope21 > 0.4 and avg_slope50 > 0.3 and avg_slope200 > 0.1 and rsi > 50:
+
+        price_movement = connection.currency_pair_first_hour_breakout[self.instrument]
+
+        if (current_price > smma21.iloc[-1] > smma50.iloc[-1] > smma200.iloc[-1]) and avg_slope21 > 0.3 and avg_slope50 > 0.1 and avg_slope200 > 0 and rsi > 50:
             detect_bullish_patterns = self.detect_bullish_patterns(data.tail(5).reset_index(drop=True))
             if(detect_bullish_patterns and confirm_volume):
                 # print(detect_bullish_patterns)
                 self.test_trade(current_price,self.buy_enum)
 
-        elif (current_price < smma21.iloc[-1] < smma50.iloc[-1] < smma200.iloc[-1]) and avg_slope21 < -0.4 and avg_slope50 < -0.3 and avg_slope200 < -0.1 and rsi < 50:
+        elif (current_price < smma21.iloc[-1] < smma50.iloc[-1] < smma200.iloc[-1]) and avg_slope21 < -0.3 and avg_slope50 < -0.1 and avg_slope200 < 0 and rsi < 50:
             detect_bearish_patterns = self.detect_bearish_patterns(data.tail(5).reset_index(drop=True))
             if(detect_bearish_patterns and confirm_volume):
                 # print(detect_bearish_patterns)
                 self.test_trade(current_price,self.sell_enum)
 
+        elif (current_price > smma21.iloc[-1] > smma50.iloc[-1]) and avg_slope21 > 0.3 and avg_slope50 > 0.1 and rsi > 50 and price_movement == 'up' and (pip_difference_up >= (self.takeProfitPips * 1.1)):
+            detect_bullish_patterns = self.detect_bullish_patterns(data.tail(5).reset_index(drop=True))
+            if(detect_bullish_patterns):
+                # print(detect_bullish_patterns)
+                self.test_trade(current_price,self.buy_enum)
+
+        elif (current_price < smma21.iloc[-1] < smma50.iloc[-1]) and avg_slope21 < -0.3 and avg_slope50 < -0.1 and rsi < 50 and price_movement == 'down' and (pip_difference_down >= (self.takeProfitPips * 1.1)):
+            detect_bearish_patterns = self.detect_bearish_patterns(data.tail(5).reset_index(drop=True))
+            if(detect_bearish_patterns):
+                # print(detect_bearish_patterns)
+                self.test_trade(current_price,self.sell_enum)
+
 
     def checkOrderActive(self):
-        if(self.active_order > 0):
+        orders = rocketobj.get_active_orders()
+        if(len(orders) > 0):
             client = oandapyV20.API(access_token=self.access_token)
-            request = OrderDetails(accountID=self.account_id, orderID=self.active_order)
+            request = OrderDetails(accountID=self.account_id, orderID=orders[0][1])
             client.request(request)
             orderstatus = request.response
             # print(orderstatus['order']['state'])
             # sys.exit()
             if(orderstatus['order']['state'] != 'PENDING'):
                 self.active_order = 0
+                self.update_order(orders[0][0], orders[0][1], 2)
                 return False
             return True
         else:
@@ -439,13 +485,98 @@ class RockPaper:
         # while True:
         currency_array = list(connection.currency_pair_array)
         for i in range(0, len(currency_array)):
+            if(self.active_order > 0):
+                break
             self.instrument = currency_array[i]
             self.pip_value = connection.pip_values[currency_array[i]]
             self.trading_strategy()
-           
 
+    def insert_order(self, order_id, instrument, units, price, side, status):
+        conn = self.connect_db()
+        cursor = conn.cursor()
+        cursor.execute('''
+            INSERT INTO orders (order_id, instrument, units, price, side, status)
+            VALUES (?, ?, ?, ?, ?, ?)
+        ''', (order_id, instrument, units, price, side, status))
+        conn.commit()
+        cursor.close()
+        conn.close()
+
+    def update_order(self, id, order_id, status, price=None):
+        conn = self.connect_db()
+        cursor = conn.cursor()
+        if price is not None:
+            cursor.execute('''
+                UPDATE orders
+                SET status = ?, price = ?
+                WHERE order_id = ? AND id = ?
+            ''', (status, price, order_id, id))
+        else:
+            cursor.execute('''
+                UPDATE orders
+                SET status = ?
+                WHERE order_id = ? AND id = ?
+            ''', (status, order_id, id))
+        conn.commit()
+        conn.close()
+
+    def connect_db(self):
+        return sqlite3.connect('rockpaper.db')
+        
+
+
+# def create_orders_table():
+#         conn = connect_db()
+#         cursor = conn.cursor()
+#         # cursor.execute('''
+#         #     DROP TABLE orders
+#         # ''')
+#         cursor.execute('''
+#             CREATE TABLE IF NOT EXISTS orders (
+#                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+#                 order_id INTEGER (20) NOT NULL,
+#                 instrument VARCHAR(11) NOT NULL,
+#                 units INTEGER NOT NULL,
+#                 price REAL,
+#                 side TINY INTEGER (1),
+#                 status TINY INTEGER (1),
+#                 timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+#             );
+#         ''')
+#         conn.commit()
+#         cursor.close()
+#         conn.close()    
+
+# create_orders_table()
+
+    def get_active_orders(self):
+        conn = self.connect_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM orders WHERE status = 1")
+        rows = cursor.fetchall()
+        cursor.close()
+        conn.close()
+        return rows
     
+    def truncate_orders(self):
+        conn = self.connect_db()
+        cursor = conn.cursor()
+        cursor.execute('''
+            DELETE FROM orders
+        ''')
+        conn.commit()
+        cursor.close()
+        conn.close()
+
+
 rocketobj = RockPaper()
+
+# rocketobj.insert_order(432423,'EUR_USD',10000, 321321, 1, 1)
+# orders = rocketobj.truncate_orders()
+# print(orders)
+# if(len(orders) > 0):
+#     rocketobj.update_order(orders[0][0], orders[0][1], 2)
+# sys.exit()
 # rocketobj.run_bot()
 # time.sleep(5)  # Run the strategy every 60 seconds
     # if __name__ == "__main__":
@@ -454,6 +585,7 @@ while True:
     # print(rocketobj.trim_to_6_decimal_places(3.33422343246547654))
     # sys.exit()
     time.sleep(1)
+    print(i)
     # if(i==0):
     #     rocketobj.active_order = 236
     i += 1
