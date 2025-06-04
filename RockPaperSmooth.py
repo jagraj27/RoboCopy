@@ -264,12 +264,114 @@ class RockPaper:
         # print ("avg_volume * volume_multiplier", avg_volume * volume_multiplier)
         return recent_volume > avg_volume * volume_multiplier
     
+    def calculate_stochastic_oscillator(self, data, k_period=14, k_smooth=3, d_period=3):
+        """
+        Calculates the Stochastic Oscillator (%K and %D) for a given OHLC DataFrame.
+
+        Args:
+            data (pd.DataFrame): DataFrame with columns ['high', 'low', 'close'].
+            k_period (int): Lookback period for %K line.
+            k_smooth (int): Smoothing for %K line.
+            d_period (int): Smoothing period for %D line (moving average of %K).
+
+        Returns:
+            pd.DataFrame: Original DataFrame with added '%K' and '%D' columns.
+        """
+        high_roll = data['high'].rolling(window=k_period)
+        low_roll = data['low'].rolling(window=k_period)
+
+        lowest_low = low_roll.min()
+        highest_high = high_roll.max()
+
+        # Raw %K value
+        percent_k_raw = 100 * (data['close'] - lowest_low) / (highest_high - lowest_low)
+
+        # Smoothed %K
+        percent_k = percent_k_raw.rolling(window=k_smooth).mean()
+
+        # %D as a moving average of %K
+        percent_d = percent_k.rolling(window=d_period).mean()
+
+        # Add to DataFrame
+        data['%K'] = percent_k
+        data['%D'] = percent_d
+
+        return data
+    
+    import pandas as pd
+
+
+    def volume_oscillator(df, short_len=5, long_len=10, method='ema'):
+        """
+        Calculate the Volume Oscillator, similar to Pine Script for TradingView.
+        
+        Parameters:
+        - df (pd.DataFrame): Must include a 'volume' column (tick volume).
+        - short_len (int): Period for the short moving average.
+        - long_len (int): Period for the long moving average.
+        - method (str): 'ema' or 'sma' for exponential or simple moving average.
+        
+        Returns:
+        - pd.Series: Volume oscillator values (%).
+        """
+
+        if 'volume' not in df.columns:
+            raise ValueError("DataFrame must contain a 'volume' column.")
+
+        if method == 'ema':
+            short_ma = df['volume'].ewm(span=short_len, adjust=False).mean()
+            long_ma = df['volume'].ewm(span=long_len, adjust=False).mean()
+        elif method == 'sma':
+            short_ma = df['volume'].rolling(window=short_len).mean()
+            long_ma = df['volume'].rolling(window=long_len).mean()
+        else:
+            raise ValueError("Method must be 'ema' or 'sma'.")
+
+        vol_osc = 100 * (short_ma - long_ma) / long_ma
+        return vol_osc
+
+    def calculate_macd(self, data, fast_period=12, slow_period=26, signal_period=9):
+        """
+        Calculates the MACD, Signal line, and MACD Histogram.
+
+        Args:
+            data (pd.DataFrame): DataFrame with a 'close' column.
+            fast_period (int): Period for the fast EMA.
+            slow_period (int): Period for the slow EMA.
+            signal_period (int): Period for the signal line EMA.
+
+        Returns:
+            pd.DataFrame: Original DataFrame with added 'MACD', 'Signal', and 'MACD_Hist' columns.
+        """
+        # Calculate the fast and slow EMAs
+        ema_fast = data['close'].ewm(span=fast_period, adjust=False).mean()
+        ema_slow = data['close'].ewm(span=slow_period, adjust=False).mean()
+
+        # Calculate MACD line
+        macd_line = ema_fast - ema_slow
+
+        # Calculate Signal line
+        signal_line = macd_line.ewm(span=signal_period, adjust=False).mean()
+
+        # MACD Histogram
+        macd_hist = macd_line - signal_line
+
+        # Add to DataFrame
+        data['MACD'] = macd_line
+        data['Signal'] = signal_line
+        data['MACD_Hist'] = macd_hist
+
+        return data
+    
 
     # Define the trading strategy using SMA and Bollinger Bands
     def trading_strategy(self):
         dayData = self.get_historical_data(self.instrument, count=2, granularity='D')
-        yesterday_high = dayData['high'].iloc[-2]
-        yesterday_low = dayData['low'].iloc[-2]
+        yesterday_high = dayData['high'].iloc[-1]
+        yesterday_low = dayData['low'].iloc[-1]
+        # print(dayData)
+        # print(dayData['high'].iloc[-1])
+        # sys.exit()
 
         data = self.get_historical_data(self.instrument, count=600, granularity='M5')
 
@@ -279,19 +381,22 @@ class RockPaper:
 
         smma21 = self.calculate_smma(data_close,21)
         smma50 = self.calculate_smma(data_close,50)
-        smma200 = self.calculate_smma(data_close,245)
+        smma200 = self.calculate_smma(data_close,200)
+
+        stochOsci = self.calculate_stochastic_oscillator(data, k_period=14, k_smooth=3, d_period=3 )
+        macd = self.calculate_macd(data)
 
 
         confirm_volume = self.confirm_volume(data)
 
-        # print(confirm_volume)
-        # print(data)
+        print(stochOsci)
+        print(macd)
 
-        # sys.exit()
+        sys.exit()
         
         avg_slope21 = self.calculate_average_slope(smma21.tail(50).reset_index(drop=True), pip_value=self.pip_value, N=1, M=3)
-        avg_slope50 = self.calculate_average_slope(smma50.tail(50).reset_index(drop=True), pip_value=self.pip_value, N=5, M=6)
-        avg_slope200 = self.calculate_average_slope(smma200.tail(50).reset_index(drop=True), pip_value=self.pip_value, N=7, M=8)
+        avg_slope50 = self.calculate_average_slope(smma50.tail(50).reset_index(drop=True), pip_value=self.pip_value, N=3, M=5)
+        avg_slope200 = self.calculate_average_slope(smma200.tail(50).reset_index(drop=True), pip_value=self.pip_value, N=5, M=7)
 
         # print(type(smma21))
         # sys.exit()
@@ -304,7 +409,7 @@ class RockPaper:
         rsi = ema_rsi.iloc[-1]
 
         print(f"Instrument: {self.instrument} | avg_slope21: {avg_slope21} | avg_slope50: {avg_slope50} | avg_slope200: {avg_slope200} | "
-      f"smma21: {smma21.iloc[-1]} | smma50: {smma50.iloc[-1]} | smma200: {smma200.iloc[-1]} | RSI: {rsi} | confirm_volume: {confirm_volume} |"
+      f"smma21: {smma21.iloc[-1]} | smma50: {smma50.iloc[-1]} | smma200: {smma200.iloc[-1]} | RSI: {rsi} | confirm_volume: {confirm_volume} | pip_difference_up: {pip_difference_up} | pip_difference_down: {pip_difference_down} | yesterday_high: {yesterday_high} | current_price: {current_price} |"
       f"current_price: {current_price}")
         
         # print('avg_slope21 =>', avg_slope21)
@@ -349,13 +454,13 @@ class RockPaper:
 
         price_movement = connection.currency_pair_first_hour_breakout[self.instrument]
 
-        if (current_price > smma21.iloc[-1] > smma50.iloc[-1] > smma200.iloc[-1]) and avg_slope21 > 0.3 and avg_slope50 > 0.1 and avg_slope200 > 0 and rsi > 50:
+        if (current_price > smma21.iloc[-1] > smma50.iloc[-1] > smma200.iloc[-1]) and avg_slope21 > 0.3 and avg_slope50 > 0.1 and avg_slope200 > 0 and rsi > 50 and (pip_difference_up >= (self.takeProfitPips * 1.1)):
             detect_bullish_patterns = self.detect_bullish_patterns(data.tail(5).reset_index(drop=True))
             if(detect_bullish_patterns and confirm_volume):
                 # print(detect_bullish_patterns)
                 self.test_trade(current_price,self.buy_enum)
 
-        elif (current_price < smma21.iloc[-1] < smma50.iloc[-1] < smma200.iloc[-1]) and avg_slope21 < -0.3 and avg_slope50 < -0.1 and avg_slope200 < 0 and rsi < 50:
+        elif (current_price < smma21.iloc[-1] < smma50.iloc[-1] < smma200.iloc[-1]) and avg_slope21 < -0.3 and avg_slope50 < -0.1 and avg_slope200 < 0 and rsi < 50 and (pip_difference_down >= (self.takeProfitPips * 1.1)):
             detect_bearish_patterns = self.detect_bearish_patterns(data.tail(5).reset_index(drop=True))
             if(detect_bearish_patterns and confirm_volume):
                 # print(detect_bearish_patterns)
