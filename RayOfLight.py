@@ -177,7 +177,7 @@ class RayOfLight:
                     int(resp['lastTransactionID']),
                     instrument,
                     resp['orderCreateTransaction']['units'], 
-                    resp['orderCreateTransaction']['price'], 
+                    resp['orderFillTransaction']['price'], 
                     self.buy_enum, 
                     resp['orderCreateTransaction']['takeProfitOnFill']['price'], 
                     resp['orderCreateTransaction']['stopLossOnFill']['price'], 
@@ -196,7 +196,7 @@ class RayOfLight:
             self.insert_order(
                 int(resp['lastTransactionID']), 
                 instrument, resp['orderCreateTransaction']['units'], 
-                resp['orderCreateTransaction']['price'], 
+                resp['orderFillTransaction']['price'], 
                 self.buy_enum, 
                 resp['orderCreateTransaction']['takeProfitOnFill']['price'], 
                 resp['orderCreateTransaction']['stopLossOnFill']['price'], 
@@ -521,21 +521,38 @@ class RayOfLight:
 
 
     def checkOrderActive(self):
+        # resp = self.place_order('buy', 1000, 'EUR_USD', 0.0001)
+        # if(resp['lastTransactionID']):
+        #         self.insert_order(
+        #             int(resp['lastTransactionID']),
+        #             'EUR_USD',
+        #             resp['orderCreateTransaction']['units'], 
+        #             resp['orderFillTransaction']['price'], 
+        #             self.buy_enum, 
+        #             resp['orderCreateTransaction']['takeProfitOnFill']['price'], 
+        #             resp['orderCreateTransaction']['stopLossOnFill']['price'], 
+        #             self.pending_order_status,
+        #             resp['orderFillTransaction']['id']
+        #             )
+        # sys.exit()
         orders = rocketobj.get_active_orders()
+        response = {'order': None, 'orderResponse': None}
         if(len(orders) > 0):
             client = oandapyV20.API(access_token=self.access_token)
             request = OrderDetails(accountID=self.account_id, orderID=orders[0][1])
             client.request(request)
-            orderstatus = request.response
+            orderResponse = request.response
             # print(orderstatus['order']['state'])
             # sys.exit()
-            if(orderstatus['order']['state'] != 'PENDING'):
+            if(orderResponse['order']['state'] != 'PENDING'):
                 self.active_order = 0
                 self.update_order_in_local_db(orders[0][0], orders[0][1], 2)
-                return 0
-            return orders[0]
+                return response
+            response['order'] = orders[0]
+            response['orderResponse'] = orderResponse
+            return response
         else:
-            return 0
+            return response
         
 
     def detect_bullish_patterns(self, df):
@@ -771,12 +788,15 @@ class RayOfLight:
         self.update_order_in_local_db(order[0], order['lastTransactionID'], 1, None, new_stop_loss_price)
         return response.response
 
-    def monitor(self, order):
-        currentprice = 0
+    def monitor(self, order, orderResponse):
+        # print('Monitoring order =>', order)
+        # print('orderResponse =>', orderResponse)
+        # sys.exit()
+        currentprice = float(orderResponse['order']['price'])
         trade_order_id = order[1]
         direction = order[5]
-        take_profit = order[6]
-        stop_loss = order[7]
+        take_profit = float(order[6])
+        stop_loss = float(order[7])
         total_pip_profit_expected = abs(take_profit - stop_loss)
         current_pip_status = abs(currentprice - stop_loss)
         percentage_above_sl = (current_pip_status / total_pip_profit_expected) * 100
@@ -784,12 +804,12 @@ class RayOfLight:
             if(direction == self.buy_enum):
                 new_stop_loss = stop_loss + 1/3 * total_pip_profit_expected 
                 self.updateOrder(order, new_stop_loss)
-                pass
+                return True
             elif(direction == self.sell_enum):
                 new_stop_loss = stop_loss - 1/3 * total_pip_profit_expected 
                 self.updateOrder(order, new_stop_loss)
-                pass
-        
+                return True
+        return True
 
         
 
@@ -842,12 +862,14 @@ while True:
     time.sleep(1)
     i += 1
     order = rocketobj.checkOrderActive()
+    # print('Check Active Order =>', order)
+    # sys.exit()
     # rocketobj.monitortest(order)
 
     # When order is active we need to track/monitor/update the order
-    if(rocketobj.checkOrderActive() != 0): 
+    if(order['order'] != None and order['orderResponse'] != None): 
         #track that order
-        rocketobj.monitor(order)
+        rocketobj.monitor(order['order'], order['orderResponse'])
     # Order is not active
     else: 
         rocketobj.run_bot('M30')
