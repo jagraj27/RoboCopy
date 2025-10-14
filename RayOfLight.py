@@ -19,7 +19,7 @@ import sqlite3
 
 
 class RayOfLight:
-
+    # Order and trade status enums
     pending_order_default = 0
     pending_order_status = 1
     pending_order_complete = 2
@@ -32,38 +32,42 @@ class RayOfLight:
     sell_current_status = 0
     active_order = 0
 
+    # Performance tracking
     total_pip_profit = 0
 
+    # Default risk parameters
     tpslratio = 1/2
     takeProfitPips = 20
     stopLossPips = takeProfitPips * tpslratio
 
+    # Order status mapping
     order_status = {
-        0 : "DEFAULT",
-        1 : "PENDING",
-        2 : "COMPLETE",
-        3 : "DELETED",
+        0: "DEFAULT",
+        1: "PENDING",
+        2: "COMPLETE",
+        3: "DELETED",
     }
 
-    
-
-
     def __init__(self):
-        # print(os.getcwd())
-        # Set up your OANDA account detail
-        self.account_id = connection.oanda_account_id_global  # Access variables using config.VARIABLE_NAME
+        """
+        Initialize the RayOfLight trading bot with OANDA credentials and feature list.
+        """
+        self.account_id = connection.oanda_account_id_global
         self.access_token = connection.oanda_access_token_global
         self.client = oandapyV20.API(access_token=self.access_token)
-
-        # print(dir(connection))
-        # Define the currency pair you want to trade
-        # self.instrument = connection.currency_pair_global
-        # self.pip_value = connection.pip_values[connection.currency_pair_global]
-        # self.model = joblib.load("trade_direction_model.pkl")
-        self.features = ['rsi', 'ema_10', 'ema_30', 'bb_upper', 'bb_lower', 'candle_size', 'price_vs_ema', 'momentum']   
+        self.features = ['rsi', 'ema_10', 'ema_30', 'bb_upper', 'bb_lower', 'candle_size', 'price_vs_ema', 'momentum']
 
     # Function to get historical data for the currency pair
-    def get_historical_data(self, instrument, count=50, granularity='M5'): # jagraj comment : changed granualarity from M1 -> S10
+    def get_historical_data(self, instrument, count=50, granularity='M5'):
+        """
+        Fetch historical candle data for a given instrument and granularity.
+        Args:
+            instrument (str): Currency pair symbol.
+            count (int): Number of candles to fetch.
+            granularity (str): Timeframe for candles (e.g., 'M5', 'S5').
+        Returns:
+            pd.DataFrame: DataFrame with columns time, volume, close, high, low, open, complete.
+        """
         params = {
             'count': count,
             'granularity': granularity
@@ -85,7 +89,17 @@ class RayOfLight:
         return pd.DataFrame(prices)
 
     # Function to place an order (Buy or Sell)
-    def place_order(self,order_type, units, instrument, pip_value):
+    def place_order(self, order_type, units, instrument, pip_value):
+        """
+        Place a buy or sell order with calculated take profit and stop loss.
+        Args:
+            order_type (str): 'buy' or 'sell'.
+            units (int): Number of units to trade.
+            instrument (str): Currency pair symbol.
+            pip_value (float): Value of one pip for the instrument.
+        Returns:
+            dict: API response from OANDA.
+        """
         data = self.get_historical_data(instrument, count=1, granularity='S5')
         currentprice = data['close'].iloc[-1]
         takeprofit = self.calculateTakeProfit(order_type, self.takeProfitPips, currentprice, pip_value)
@@ -123,6 +137,14 @@ class RayOfLight:
         # return response
     
     def calculate_rsi(self, data, period=14):
+        """
+        Calculate the Relative Strength Index (RSI) for a price series.
+        Args:
+            data (pd.DataFrame): DataFrame with a 'close' column.
+            period (int): RSI period.
+        Returns:
+            pd.Series: RSI values.
+        """
         delta = data['close'].diff()
         gain = delta.clip(lower=0)
         loss = -delta.clip(upper=0)
@@ -135,15 +157,15 @@ class RayOfLight:
 
         return rsi
     
-    # def calculate_smma(self, prices, period):
-    #     smma = [sum(prices[:period]) / period]  # initial SMA
-    #     for i in range(period, len(prices)):
-    #         prev_smma = smma[-1]
-    #         new_smma = (prev_smma * (period - 1) + prices[i]) / period
-    #         smma.append(new_smma)
-    #     return smma
-    
     def calculate_smma(self, prices, period):
+        """
+        Calculate the Smoothed Moving Average (SMMA) for a price series.
+        Args:
+            prices (pd.Series or list): Price data.
+            period (int): SMMA period.
+        Returns:
+            pd.Series: SMMA values.
+        """
         # Convert to numpy array if it's a Series or list
         if isinstance(prices, pd.Series):
             index = prices.index
@@ -165,7 +187,7 @@ class RayOfLight:
         smma_index = index[period - 1:]  # aligned with smma list
         return pd.Series(smma, index=smma_index)
     
-    def test_trade(self, currentvalue, tradeDirection, instrument, pip_value):
+    def launch_trade(self, currentvalue, tradeDirection, instrument, pip_value):
         if self.active_order > 0:
             return None
         if tradeDirection == self.buy_enum:
@@ -183,12 +205,8 @@ class RayOfLight:
                     resp['orderCreateTransaction']['stopLossOnFill']['price'], 
                     self.pending_order_status,
                     resp['orderFillTransaction']['id']
-                    )
-            print(resp)
+                )
             self.active_order = int(resp['lastTransactionID']) if (int(resp['lastTransactionID']) > 0) else 0
-            print('lasttransactionid')
-            print(self.active_order)
-            # self.buy_current_status = currentvalue
         elif tradeDirection == self.sell_enum:
             print("🔽 SELL signal!")
             # print(currentvalue)
@@ -202,14 +220,10 @@ class RayOfLight:
                 resp['orderCreateTransaction']['stopLossOnFill']['price'], 
                 self.pending_order_status, 
                 resp['orderFillTransaction']['id'])
-            # print(resp)
             self.active_order = int(resp['lastTransactionID']) if (int(resp['lastTransactionID']) > 0) else 0
-            print('lasttransactionid')
-            print(self.active_order)
-            # self.sell_current_status = currentvalue
     
     def trim_to_6_decimal_places(self, value):
-        decimal_value = Decimal(value)  # value is a string here
+        decimal_value = Decimal(value)
         return float(decimal_value.quantize(Decimal("0.00001"), rounding=ROUND_DOWN))
     
     def calculateTakeProfit(self, direction, pips, entry_price, pip_value):
@@ -511,30 +525,16 @@ class RayOfLight:
             detect_bullish_patterns = self.detect_bullish_patterns(data.tail(5).reset_index(drop=True))
             if(detect_bullish_patterns):
                 # print(detect_bullish_patterns)
-                self.test_trade(current_price,self.buy_enum, instrument, pip_value)
+                self.launch_trade(current_price,self.buy_enum, instrument, pip_value)
 
         elif ((ema_short.iloc[-1] < ema_medium.iloc[-1] < ema_long.iloc[-1]) and volatility_scale_pips >= 4):
             detect_bearish_patterns = self.detect_bearish_patterns(data.tail(5).reset_index(drop=True))
             if(detect_bearish_patterns):
                 # print(detect_bearish_patterns)
-                self.test_trade(current_price,self.sell_enum, instrument, pip_value)
+                self.launch_trade(current_price,self.sell_enum, instrument, pip_value)
 
 
     def checkOrderActive(self):
-        # resp = self.place_order('buy', 1000, 'EUR_USD', 0.0001)
-        # if(resp['lastTransactionID']):
-        #         self.insert_order(
-        #             int(resp['lastTransactionID']),
-        #             'EUR_USD',
-        #             resp['orderCreateTransaction']['units'], 
-        #             resp['orderFillTransaction']['price'], 
-        #             self.buy_enum, 
-        #             resp['orderCreateTransaction']['takeProfitOnFill']['price'], 
-        #             resp['orderCreateTransaction']['stopLossOnFill']['price'], 
-        #             self.pending_order_status,
-        #             resp['orderFillTransaction']['id']
-        #             )
-        # sys.exit()
         orders = rocketobj.get_active_orders()
         response = {'order': None, 'orderResponse': None}
         if(len(orders) > 0):
@@ -546,8 +546,6 @@ class RayOfLight:
                 print(f"API Error: {e}")
                 # Optionally log to a file
             orderResponse = request.response
-            # print(orderResponse['order']['state'])
-            # sys.exit()
             if(orderResponse['order']['state'] != 'PENDING'):
                 self.active_order = 0
                 self.update_order_in_local_db(orders[0][0], orders[0][1], 2)
@@ -822,53 +820,12 @@ class RayOfLight:
         
 
 
-    def monitortest(self, order_id):
-        # resp = rocketobj.place_order('buy', 1000, 'EUR_USD', 0.0001)
-        # print(resp)
-        new_stop_loss = 1.15600	
-        print('new_stop_loss =>', new_stop_loss)
-        self.updateOrder(order_id, new_stop_loss)
-        # print(resp)
-        sys.exit()
-        self.insert_order(
-                    int(resp['lastTransactionID']),
-                    'EUR_USD',
-                    resp['orderCreateTransaction']['units'], 
-                    resp['orderFillTransaction']['price'], 
-                    self.buy_enum, 
-                    resp['orderCreateTransaction']['takeProfitOnFill']['price'], 
-                    resp['orderCreateTransaction']['stopLossOnFill']['price'], 
-                    self.pending_order_status
-                    )
-        sys.exit()
-        client = oandapyV20.API(access_token=self.access_token)
-        request = OrderDetails(accountID=self.account_id, orderID=order_id)
-        try:
-            client.request(request)
-        except Exception as e:
-            print(f"API Error: {e}")
-            # Optionally log to a file
-        orderstatus = request.response
-        print(orderstatus)
-        sys.exit()
-        if(orderstatus['order']['state'] != 'PENDING'):
-            self.active_order = 0
-            self.update_order_in_local_db(orderstatus['order']['id'], orderstatus['order']['id'], 2)
-            return 0
-        return orderstatus['order']['state']
+
 
 
 rocketobj = RayOfLight()
 
-# rocketobj.insert_order(432423,'EUR_USD',10000, 321321, 1, 1)
-# orders = rocketobj.truncate_orders()
-# print(orders)
-# if(len(orders) > 0):
-#     rocketobj.update_order_in_local_db(orders[0][0], orders[0][1], 2)
-# sys.exit()
-# rocketobj.run_bot()
-# time.sleep(5)  # Run the strategy every 60 seconds
-    # if __name__ == "__main__":
+
 i = 0
 while True:
     time.sleep(1)
