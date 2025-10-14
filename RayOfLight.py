@@ -171,7 +171,7 @@ class RayOfLight:
         if tradeDirection == self.buy_enum:
             print("🔼 BUY signal!")
             # print(currentvalue)
-            resp = self.place_order('buy', 10000, currentvalue, pip_value)  # Buy 1000 units
+            resp = self.place_order('buy', 10000, instrument, pip_value)  # Buy 1000 units
             if(resp['lastTransactionID']):
                 self.insert_order(
                     int(resp['lastTransactionID']),
@@ -192,7 +192,7 @@ class RayOfLight:
         elif tradeDirection == self.sell_enum:
             print("🔽 SELL signal!")
             # print(currentvalue)
-            resp = self.place_order('sell', 10000, currentvalue, pip_value)  # Buy 1000 units
+            resp = self.place_order('sell', 10000, instrument, pip_value)  # Buy 1000 units
             self.insert_order(
                 int(resp['lastTransactionID']), 
                 instrument, resp['orderCreateTransaction']['units'], 
@@ -542,7 +542,7 @@ class RayOfLight:
             request = OrderDetails(accountID=self.account_id, orderID=orders[0][1])
             client.request(request)
             orderResponse = request.response
-            # print(orderstatus['order']['state'])
+            # print(orderResponse['order']['state'])
             # sys.exit()
             if(orderResponse['order']['state'] != 'PENDING'):
                 self.active_order = 0
