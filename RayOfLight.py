@@ -540,7 +540,11 @@ class RayOfLight:
         if(len(orders) > 0):
             client = oandapyV20.API(access_token=self.access_token)
             request = OrderDetails(accountID=self.account_id, orderID=orders[0][1])
-            client.request(request)
+            try:
+                client.request(request)
+            except Exception as e:
+                print(f"API Error: {e}")
+                # Optionally log to a file
             orderResponse = request.response
             # print(orderResponse['order']['state'])
             # sys.exit()
@@ -771,7 +775,11 @@ class RayOfLight:
     def updateOrder(self, order, new_stop_loss_price):
         client = oandapyV20.API(access_token=self.access_token)
         request = OrderDetails(accountID=self.account_id, orderID=1377)
-        client.request(request)
+        try:
+            client.request(request)
+        except Exception as e:
+            print(f"API Error: {e}")
+            # Optionally log to a file
         orderstatus = request.response
         print(orderstatus)
         sys.exit()
@@ -835,7 +843,11 @@ class RayOfLight:
         sys.exit()
         client = oandapyV20.API(access_token=self.access_token)
         request = OrderDetails(accountID=self.account_id, orderID=order_id)
-        client.request(request)
+        try:
+            client.request(request)
+        except Exception as e:
+            print(f"API Error: {e}")
+            # Optionally log to a file
         orderstatus = request.response
         print(orderstatus)
         sys.exit()
