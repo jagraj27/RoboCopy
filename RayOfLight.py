@@ -425,16 +425,8 @@ class RayOfLight:
 
     # Define the trading strategy using SMA and Bollinger Bands
     def trading_strategy(self,granularity, instrument, pip_value):
-        # dayData = self.get_historical_data(self.instrument, count=2, granularity='D')
-        # yesterday_high = dayData['high'].iloc[-1]
-        # yesterday_low = dayData['low'].iloc[-1]
-        # print(dayData)
-        # print(dayData['high'].iloc[-1])
-        # sys.exit()
         data = self.get_historical_data(instrument, count=200, granularity=granularity)
 
-        # print(data.tail(50))
-        # sys.exit()
         ema_short = self.calculate_ema(data, 'close', 15)
         ema_medium = self.calculate_ema(data, 'close', 25)
         ema_long = self.calculate_ema(data, 'close', 35)
@@ -447,79 +439,22 @@ class RayOfLight:
         smma50 = self.calculate_smma(data_close,50)
         smma200 = self.calculate_smma(data_close,200)
 
-        # stochOsci = self.calculate_stochastic_oscillator(data, k_period=14, k_smooth=3, d_period=3 )
-        # macd = self.calculate_macd(data)
 
 
         confirm_volume = self.confirm_volume(data)
-
-        # print(stochOsci)
-        # print(macd)
-
-        # sys.exit()
         
         avg_slope_short_ema = self.calculate_average_slope(ema_short.tail(50).reset_index(drop=True), pip_value=pip_value, N=3, M=3)
         avg_slope_medium_ema = self.calculate_average_slope(ema_medium.tail(50).reset_index(drop=True), pip_value=pip_value, N=3, M=4)
         avg_slope_long_ema = self.calculate_average_slope(ema_long.tail(50).reset_index(drop=True), pip_value=pip_value, N=5, M=5)
 
-        # print(type(smma21))
-        # sys.exit()
-
         current_price = data['close'].iloc[-1]
-
-        # pip_difference_up = (yesterday_high - current_price) / pip_value
-        # pip_difference_down = (current_price - yesterday_low) / pip_value
 
         rsi = ema_rsi.iloc[-1]
 
         volatility_scale_pips = abs(ema_short.iloc[-1] - ema_medium.iloc[-1]) / pip_value
         print(f"Instrument: {instrument} | ema_short: {ema_short.iloc[-1]} | ema_medium: {ema_medium.iloc[-1]} | ema_long: {ema_long.iloc[-1]} | volatility_scale_pips: {volatility_scale_pips} |"
       f"avg_slope_short_ema: {avg_slope_short_ema} | avg_slope_medium_ema: {avg_slope_medium_ema} | avg_slope_long_ema: {avg_slope_long_ema} | RSI: {rsi} | confirm_volume: {confirm_volume} | current_price: {current_price} |"
-      f"current_price: {current_price}")
-        
-        # print('avg_slope21 =>', avg_slope21)
-        # print('avg_slope50 =>', avg_slope50)
-        # print('avg_slope200=>', avg_slope200)
-
-        # print('smma21 =>', smma21.iloc[-1])
-        # print('smma50 =>', smma50.iloc[-1])
-        # print('smma200=>', smma200.iloc[-1])
-
-        # print('current_price =>', current_price)
-
-        # plt.plot(smma21)
-        # plt.title("SMMA 21")
-        # plt.show()
-        # prediction = self.model.predict(input_data)[0]
-        # print("🤖 ML Prediction:", "UP" if prediction == 1 else "DOWN")
-        
-        # return
-        # self.calculate_trade(current_price)
-
-        # resp = self.place_order('buy', 1000, current_price)  # Buy 1000 units
-        # print(resp)
-
-        # sys.exit()
-        
-        # Check buy/sell conditions
-
-        # Recommended Slope Thresholds (in pips)
-        # These values assume you're working on a forex pair like EUR/USD and using a pip value of 0.0001 (as your function does):
-
-        # SMMA	Strong Uptrend	Strong Downtrend
-        # SMMA 21	> +0.8 to +1.5 pips	< –0.8 to –1.5 pips
-        # SMMA 50	> +0.5 to +1.0 pips	< –0.5 to –1.0 pips
-        # SMMA 200	> +0.3 to +0.6 pips	< –0.3 to –0.6 pips
-
-        # detect_bullish_patterns = self.detect_bullish_patterns(data.tail(5).reset_index(drop=True))
-        # detect_bearish_patterns = self.detect_bearish_patterns(data.tail(5).reset_index(drop=True))
-
-        # print('detect_bullish_patterns =>',detect_bullish_patterns)
-        # print('detect_bearish_patterns =>',detect_bearish_patterns)
-
-        # price_movement = connection.currency_pair_first_hour_breakout[self.instrument]
-
-        
+      f"current_price: {current_price}")       
 
         if ((ema_short.iloc[-1] > ema_medium.iloc[-1] > ema_long.iloc[-1]) and volatility_scale_pips >= 4):
             detect_bullish_patterns = self.detect_bullish_patterns(data.tail(5).reset_index(drop=True))
@@ -723,32 +658,7 @@ class RayOfLight:
 
     def connect_db(self):
         return sqlite3.connect('/home/jagraj/Projects/Robo/rockpaper.db')
-        
-
-
-# def create_orders_table():
-#         conn = connect_db()
-#         cursor = conn.cursor()
-#         # cursor.execute('''
-#         #     DROP TABLE orders
-#         # ''')
-#         cursor.execute('''
-#             CREATE TABLE IF NOT EXISTS orders (
-#                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-#                 trade_order_id INTEGER (20) NOT NULL,
-#                 instrument VARCHAR(11) NOT NULL,
-#                 units INTEGER NOT NULL,
-#                 price REAL,
-#                 side TINY INTEGER (1),
-#                 status TINY INTEGER (1),
-#                 timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-#             );
-#         ''')
-#         conn.commit()
-#         cursor.close()
-#         conn.close()    
-
-# create_orders_table()
+    
 
     def get_active_orders(self):
         conn = self.connect_db()
@@ -831,10 +741,6 @@ while True:
     time.sleep(1)
     i += 1
     order = rocketobj.checkOrderActive()
-    # print('Check Active Order =>', order)
-    # sys.exit()
-    # rocketobj.monitortest(order)
-
     # When order is active we need to track/monitor/update the order
     if(order['order'] != None and order['orderResponse'] != None): 
         #track that order
@@ -845,4 +751,20 @@ while True:
         # rocketobj.run_bot('M45')
         # rocketobj.run_bot('H1')
     
+
+
+    """
+    Order Table Schema
+    CREATE TABLE orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    last_transaction_id INTEGER (20) NOT NULL,
+    instrument VARCHAR(11) NOT NULL,
+    units INTEGER NOT NULL,
+    price REAL,
+    direction TINY INTEGER (1),
+    take_profit REAL,
+    stop_loss REAL,
+    status TINY INTEGER (1),
+    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP, fill_transaction_id INTEGER(20));
+    """
 
