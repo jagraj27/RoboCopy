@@ -37,7 +37,7 @@ class RayOfLight:
 
     # Default risk parameters
     tpslratio = 1/2
-    takeProfitPips = 20
+    takeProfitPips = 10
     stopLossPips = takeProfitPips * tpslratio
 
     # Order status mapping
@@ -632,10 +632,16 @@ class RayOfLight:
         cursor.close()
         conn.close()
 
-    def update_order_in_local_db(self, id, trade_order_id, status, price=None, new_sl=None, last_transaction_id=None):
+    def update_order_in_local_db(self, id, trade_order_id, status, price=None, new_sl=None, new_tp = None, last_transaction_id=None):
         conn = self.connect_db()
         cursor = conn.cursor()
-        if new_sl is not None:
+        if new_tp is not None:
+            cursor.execute('''
+                UPDATE orders
+                SET status = ?, stop_loss = ?, take_profit = ?, last_transaction_id = ?
+                WHERE last_transaction_id = ? AND id = ?
+            ''', (status, new_sl, new_tp, last_transaction_id, trade_order_id, id))
+        elif new_sl is not None:
             cursor.execute('''
                 UPDATE orders
                 SET status = ?, stop_loss = ?, last_transaction_id = ?
@@ -665,7 +671,7 @@ class RayOfLight:
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM orders WHERE status = 1")
         rows = cursor.fetchall()
-        print(rows)
+        # print(rows)
         cursor.close()
         conn.close()
         return rows
@@ -680,34 +686,45 @@ class RayOfLight:
         cursor.close()
         conn.close()
     
-    def updateOrder(self, order, new_stop_loss_price):
+    def updateOrder(self, order, new_stop_loss_price, new_take_profit_price=None):
         client = oandapyV20.API(access_token=self.access_token)
-        request = OrderDetails(accountID=self.account_id, orderID=1377)
+        request = OrderDetails(accountID=self.account_id, orderID=order[1])
         try:
             client.request(request)
         except Exception as e:
             print(f"API Error: {e}")
             # Optionally log to a file
         orderstatus = request.response
-        print(orderstatus)
         sys.exit()
-        data = {
-            "stopLoss": {
-                "timeInForce": "GTC",
-                "price": str(new_stop_loss_price)
+        if(new_take_profit_price is not None):
+            data = {
+                "takeProfit": {
+                    "timeInForce": "GTC",
+                    "price": str(new_take_profit_price)
+                },
+                "stopLoss": {
+                    "timeInForce": "GTC",
+                    "price": str(new_stop_loss_price)
+                }
             }
-        }
-        response = TradeCRCDO(accountID=self.account_id, tradeID=1373, data=data)
+        else:
+            data = {
+                "stopLoss": {
+                    "timeInForce": "GTC",
+                    "price": str(new_stop_loss_price)
+                }
+            }
+        response = TradeCRCDO(accountID=self.account_id, tradeID=order[10], data=data)
         response = client.request(response)
         print('response =>' , response)
         sys.exit()
-        self.update_order_in_local_db(order[0], order['lastTransactionID'], 1, None, new_stop_loss_price)
+        self.update_order_in_local_db(order[0], order[1], self.pending_order_status, None, new_stop_loss_price, new_take_profit_price, response['lastTransactionID'])
         return response.response
 
     def monitor(self, order, orderResponse):
-        # print('Monitoring order =>', order)
-        # print('orderResponse =>', orderResponse)
-        # sys.exit()
+        """
+        Monitors an active order and moves stop loss closer to take profit when gain > 66%.
+        """
         currentprice = float(orderResponse['order']['price'])
         trade_order_id = order[1]
         direction = order[5]
@@ -716,15 +733,26 @@ class RayOfLight:
         total_pip_profit_expected = abs(take_profit - stop_loss)
         current_pip_status = abs(currentprice - stop_loss)
         percentage_above_sl = (current_pip_status / total_pip_profit_expected) * 100
-        if(percentage_above_sl >= 66):
-            if(direction == self.buy_enum):
-                new_stop_loss = stop_loss + 1/3 * total_pip_profit_expected 
+
+        total_distance_between_tp_cp = abs(take_profit - currentprice)
+        total_distance_between_tp_cp_percentage = (total_distance_between_tp_cp / total_pip_profit_expected) * 100
+        if total_distance_between_tp_cp_percentage <= 10:
+            if direction == self.buy_enum:
+                new_take_profit = currentprice + self.takeProfitPips * connection.pip_values[order[2]]
+                new_stop_loss = currentprice - 1/5 * self.stopLossPips * connection.pip_values[order[2]]
+                self.updateOrder(order, new_stop_loss, new_take_profit)
+            elif direction == self.sell_enum:
+                new_take_profit = currentprice - self.takeProfitPips * connection.pip_values[order[2]]
+                new_stop_loss = currentprice + 1/5 * self.stopLossPips * connection.pip_values[order[2]]
+                self.updateOrder(order, new_stop_loss, new_take_profit)
+        # Move stop loss closer to take profit if >66% of the way
+        elif percentage_above_sl >= 66: 
+            if direction == self.buy_enum:
+                new_stop_loss = stop_loss + 1/3 * total_pip_profit_expected
                 self.updateOrder(order, new_stop_loss)
-                return True
-            elif(direction == self.sell_enum):
-                new_stop_loss = stop_loss - 1/3 * total_pip_profit_expected 
+            elif direction == self.sell_enum:
+                new_stop_loss = stop_loss - 1/3 * total_pip_profit_expected
                 self.updateOrder(order, new_stop_loss)
-                return True
         return True
 
         
