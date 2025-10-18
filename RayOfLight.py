@@ -19,34 +19,22 @@ import sqlite3
 
 
 class RayOfLight:
-    # Order and trade status enums
-    pending_order_default = 0
-    pending_order_status = 1
-    pending_order_complete = 2
-    pending_order_deleted = 3
+    """Order and trade status enums"""
+    order_status_default = 0
+    order_status_pending = 1
+    order_status_complete = 2
+    order_status_deleted = 3
 
+    """Trade direction enums"""
     buy_enum = 1
     sell_enum = 2
 
-    buy_current_status = 0
-    sell_current_status = 0
     active_order = 0
 
-    # Performance tracking
-    total_pip_profit = 0
-
-    # Default risk parameters
+    """TP/SL Parameters"""
     tpslratio = 1/2
     takeProfitPips = 10
     stopLossPips = takeProfitPips * tpslratio
-
-    # Order status mapping
-    order_status = {
-        0: "DEFAULT",
-        1: "PENDING",
-        2: "COMPLETE",
-        3: "DELETED",
-    }
 
     def __init__(self):
         """
@@ -203,7 +191,7 @@ class RayOfLight:
                     self.buy_enum, 
                     resp['orderCreateTransaction']['takeProfitOnFill']['price'], 
                     resp['orderCreateTransaction']['stopLossOnFill']['price'], 
-                    self.pending_order_status,
+                    self.order_status_pending,
                     resp['orderFillTransaction']['id']
                 )
             self.active_order = int(resp['lastTransactionID']) if (int(resp['lastTransactionID']) > 0) else 0
@@ -218,7 +206,7 @@ class RayOfLight:
                 self.buy_enum, 
                 resp['orderCreateTransaction']['takeProfitOnFill']['price'], 
                 resp['orderCreateTransaction']['stopLossOnFill']['price'], 
-                self.pending_order_status, 
+                self.order_status_pending, 
                 resp['orderFillTransaction']['id'])
             self.active_order = int(resp['lastTransactionID']) if (int(resp['lastTransactionID']) > 0) else 0
     
@@ -235,7 +223,7 @@ class RayOfLight:
             return self.trim_to_6_decimal_places(entry_price - (pips * pip_value))
         else:
             raise ValueError("Direction must be 'buy' or 'sell'")
-        
+    
     def calculateStopLoss(self, direction, pips, entry_price, pip_value):
         # pip_value = self.pip_value  # For most USD majors like EUR/USD; change to 0.01 for JPY pairs
 
@@ -245,18 +233,6 @@ class RayOfLight:
             return self.trim_to_6_decimal_places(entry_price + (pips * pip_value))
         else:
             raise ValueError("Direction must be 'buy' or 'sell'")
-         
-        
-    def exitTrade(self, currentvalue, difference):
-        if (difference > 0 and difference >= 1) or (difference < 0 and abs(difference) >= 3) and self.buy_current_status > 0:
-                self.buy_current_status = 0
-                self.total_pip_profit += difference
-        elif (difference > 0 and difference >= 1) or (difference < 0 and abs(difference) >= 3) and self.sell_current_status > 0:
-                self.sell_current_status = 0
-                self.total_pip_profit += difference
-        else:
-                return
-
 
     def calculate_williams_fractals(df):
         df['fractal_top'] = (
@@ -306,105 +282,6 @@ class RayOfLight:
         # print ("avg_volume", avg_volume)
         # print ("avg_volume * volume_multiplier", avg_volume * volume_multiplier)
         return recent_volume > avg_volume * volume_multiplier
-    
-    def calculate_stochastic_oscillator(self, data, k_period=14, k_smooth=3, d_period=3):
-        """
-        Calculates the Stochastic Oscillator (%K and %D) for a given OHLC DataFrame.
-
-        Args:
-            data (pd.DataFrame): DataFrame with columns ['high', 'low', 'close'].
-            k_period (int): Lookback period for %K line.
-            k_smooth (int): Smoothing for %K line.
-            d_period (int): Smoothing period for %D line (moving average of %K).
-
-        Returns:
-            pd.DataFrame: Original DataFrame with added '%K' and '%D' columns.
-        """
-        high_roll = data['high'].rolling(window=k_period)
-        low_roll = data['low'].rolling(window=k_period)
-
-        lowest_low = low_roll.min()
-        highest_high = high_roll.max()
-
-        # Raw %K value
-        percent_k_raw = 100 * (data['close'] - lowest_low) / (highest_high - lowest_low)
-
-        # Smoothed %K
-        percent_k = percent_k_raw.rolling(window=k_smooth).mean()
-
-        # %D as a moving average of %K
-        percent_d = percent_k.rolling(window=d_period).mean()
-
-        # Add to DataFrame
-        data['%K'] = percent_k
-        data['%D'] = percent_d
-
-        return data
-    
-    import pandas as pd
-
-
-    def volume_oscillator(df, short_len=5, long_len=10, method='ema'):
-        """
-        Calculate the Volume Oscillator, similar to Pine Script for TradingView.
-        
-        Parameters:
-        - df (pd.DataFrame): Must include a 'volume' column (tick volume).
-        - short_len (int): Period for the short moving average.
-        - long_len (int): Period for the long moving average.
-        - method (str): 'ema' or 'sma' for exponential or simple moving average.
-        
-        Returns:
-        - pd.Series: Volume oscillator values (%).
-        """
-
-        if 'volume' not in df.columns:
-            raise ValueError("DataFrame must contain a 'volume' column.")
-
-        if method == 'ema':
-            short_ma = df['volume'].ewm(span=short_len, adjust=False).mean()
-            long_ma = df['volume'].ewm(span=long_len, adjust=False).mean()
-        elif method == 'sma':
-            short_ma = df['volume'].rolling(window=short_len).mean()
-            long_ma = df['volume'].rolling(window=long_len).mean()
-        else:
-            raise ValueError("Method must be 'ema' or 'sma'.")
-
-        vol_osc = 100 * (short_ma - long_ma) / long_ma
-        return vol_osc
-
-    def calculate_macd(self, data, fast_period=12, slow_period=26, signal_period=9):
-        """
-        Calculates the MACD, Signal line, and MACD Histogram.
-
-        Args:
-            data (pd.DataFrame): DataFrame with a 'close' column.
-            fast_period (int): Period for the fast EMA.
-            slow_period (int): Period for the slow EMA.
-            signal_period (int): Period for the signal line EMA.
-
-        Returns:
-            pd.DataFrame: Original DataFrame with added 'MACD', 'Signal', and 'MACD_Hist' columns.
-        """
-        # Calculate the fast and slow EMAs
-        ema_fast = data['close'].ewm(span=fast_period, adjust=False).mean()
-        ema_slow = data['close'].ewm(span=slow_period, adjust=False).mean()
-
-        # Calculate MACD line
-        macd_line = ema_fast - ema_slow
-
-        # Calculate Signal line
-        signal_line = macd_line.ewm(span=signal_period, adjust=False).mean()
-
-        # MACD Histogram
-        macd_hist = macd_line - signal_line
-
-        # Add to DataFrame
-        data['MACD'] = macd_line
-        data['Signal'] = signal_line
-        data['MACD_Hist'] = macd_hist
-
-        return data
     
     def calculate_ema(self, data, price_column='close', window=10):
     # 
@@ -468,7 +345,6 @@ class RayOfLight:
                 # print(detect_bearish_patterns)
                 self.launch_trade(current_price,self.sell_enum, instrument, pip_value)
 
-
     def checkOrderActive(self):
         orders = rocketobj.get_active_orders()
         response = {'order': None, 'orderResponse': None}
@@ -483,15 +359,14 @@ class RayOfLight:
             orderResponse = request.response
             if(orderResponse['order']['state'] != 'PENDING'):
                 self.active_order = 0
-                self.update_order_in_local_db(orders[0][0], orders[0][1], 2)
+                self.update_order_in_local_db(orders[0][0], orders[0][1], self.order_status_complete, None, None, None, orderResponse['lastTransactionID'])
                 return response
             response['order'] = orders[0]
             response['orderResponse'] = orderResponse
             return response
         else:
             return response
-        
-
+    
     def detect_bullish_patterns(self, df):
         patterns = []
 
@@ -546,7 +421,6 @@ class RayOfLight:
         #     patterns.append("Piercing Line")
 
         return patterns
-    
 
     def detect_bearish_patterns(self, df):
         patterns = []
@@ -602,10 +476,7 @@ class RayOfLight:
         #     patterns.append("Dark Cloud Cover")
 
         return patterns
-
-        
-        
-
+    
     # Main function to run the bot
     def run_bot(self,granularity):
         # while True:
@@ -665,7 +536,6 @@ class RayOfLight:
     def connect_db(self):
         return sqlite3.connect('/home/jagraj/Projects/Robo/rockpaper.db')
     
-
     def get_active_orders(self):
         conn = self.connect_db()
         cursor = conn.cursor()
@@ -718,7 +588,7 @@ class RayOfLight:
         response = client.request(response)
         print('response =>' , response)
         sys.exit()
-        self.update_order_in_local_db(order[0], order[1], self.pending_order_status, None, new_stop_loss_price, new_take_profit_price, response['lastTransactionID'])
+        self.update_order_in_local_db(order[0], order[1], self.order_status_pending, None, new_stop_loss_price, new_take_profit_price, response['lastTransactionID'])
         return response.response
 
     def monitor(self, order, orderResponse):
@@ -755,15 +625,7 @@ class RayOfLight:
                 self.updateOrder(order, new_stop_loss)
         return True
 
-        
-
-
-
-
-
 rocketobj = RayOfLight()
-
-
 i = 0
 while True:
     time.sleep(1)
