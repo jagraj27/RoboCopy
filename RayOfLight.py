@@ -32,7 +32,7 @@ class RayOfLight:
     active_order = 0
 
     """TP/SL Parameters"""
-    tpslratio = 1/2
+    tpslratio = 1/5
     takeProfitPips = 10
     stopLossPips = takeProfitPips * tpslratio
 
@@ -181,7 +181,7 @@ class RayOfLight:
         if tradeDirection == self.buy_enum:
             print("🔼 BUY signal!")
             # print(currentvalue)
-            resp = self.place_order('buy', 10000, instrument, pip_value)  # Buy 1000 units
+            resp = self.place_order('buy', 10000, instrument, pip_value)  # Buy 10000 units
             if(resp['lastTransactionID']):
                 self.insert_order(
                     int(resp['lastTransactionID']),
@@ -346,8 +346,8 @@ class RayOfLight:
                 self.launch_trade(current_price,self.sell_enum, instrument, pip_value)
 
     def checkOrderActive(self):
-        orders = rocketobj.get_active_orders()
         response = {'order': None, 'orderResponse': None}
+        orders = rocketobj.get_active_orders()
         if(len(orders) > 0):
             client = oandapyV20.API(access_token=self.access_token)
             request = OrderDetails(accountID=self.account_id, orderID=orders[0][1])
@@ -357,9 +357,20 @@ class RayOfLight:
                 print(f"API Error: {e}")
                 # Optionally log to a file
             orderResponse = request.response
-            if(orderResponse['order']['state'] != 'PENDING'):
+            # Defensive validation: ensure expected keys exist and are non-empty.
+            if not isinstance(orderResponse, dict):
+                raise RuntimeError(f"Unexpected orderResponse (not a dict): {orderResponse}")
+            if 'order' not in orderResponse:
+                raise RuntimeError(f"'order' missing in orderResponse: {orderResponse}")
+            # check that state is present and non-empty
+            if 'state' not in orderResponse['order'] or not orderResponse['order']['state']:
+                raise RuntimeError(f"'order.state' missing or empty in orderResponse: {orderResponse}")
+
+            if orderResponse['order']['state'] != 'PENDING':
                 self.active_order = 0
-                self.update_order_in_local_db(orders[0][0], orders[0][1], self.order_status_complete, None, None, None, orderResponse['lastTransactionID'])
+                # attempt to grab lastTransactionID safely
+                last_tx = orderResponse.get('lastTransactionID') if isinstance(orderResponse, dict) else None
+                self.update_order_in_local_db(orders[0][0], orders[0][1], self.order_status_complete, None, None, None, last_tx)
                 return response
             response['order'] = orders[0]
             response['orderResponse'] = orderResponse
@@ -527,9 +538,9 @@ class RayOfLight:
         else:
             cursor.execute('''
                 UPDATE orders
-                SET status = ?
+                SET status = ?, last_transaction_id = ?
                 WHERE last_transaction_id = ? AND id = ?
-            ''', (status, trade_order_id, id))
+            ''', (status, last_transaction_id, trade_order_id, id))
         conn.commit()
         conn.close()
 
@@ -557,7 +568,8 @@ class RayOfLight:
         conn.close()
     
     def updateOrder(self, order, new_stop_loss_price, new_take_profit_price=None):
-        client = oandapyV20.API(access_token=self.access_token)
+        
+        """
         request = OrderDetails(accountID=self.account_id, orderID=order[1])
         try:
             client.request(request)
@@ -566,6 +578,7 @@ class RayOfLight:
             # Optionally log to a file
         orderstatus = request.response
         sys.exit()
+        """
         if(new_take_profit_price is not None):
             data = {
                 "takeProfit": {
@@ -584,10 +597,14 @@ class RayOfLight:
                     "price": str(new_stop_loss_price)
                 }
             }
+        client = oandapyV20.API(access_token=self.access_token)
         response = TradeCRCDO(accountID=self.account_id, tradeID=order[10], data=data)
-        response = client.request(response)
-        print('response =>' , response)
-        sys.exit()
+        try:
+            response = client.request(response)
+        except Exception as e:
+            print(f"API Error: {e}")
+            # Optionally log to a file
+            #
         self.update_order_in_local_db(order[0], order[1], self.order_status_pending, None, new_stop_loss_price, new_take_profit_price, response['lastTransactionID'])
         return response.response
 
@@ -596,33 +613,34 @@ class RayOfLight:
         Monitors an active order and moves stop loss closer to take profit when gain > 66%.
         """
         currentprice = float(orderResponse['order']['price'])
-        trade_order_id = order[1]
+        # trade_order_id = order[1]
         direction = order[5]
-        take_profit = float(order[6])
-        stop_loss = float(order[7])
-        total_pip_profit_expected = abs(take_profit - stop_loss)
-        current_pip_status = abs(currentprice - stop_loss)
-        percentage_above_sl = (current_pip_status / total_pip_profit_expected) * 100
+        tp = float(order[6])
+        sl = float(order[7])
+        tp_minus_cp = abs(tp - currentprice)
+        cp_minus_sl = abs(currentprice - sl)
+        cp_movement_in_percentage = (cp_minus_sl / tp_minus_cp) * 100
 
-        total_distance_between_tp_cp = abs(take_profit - currentprice)
-        total_distance_between_tp_cp_percentage = (total_distance_between_tp_cp / total_pip_profit_expected) * 100
+
+        total_pip_profit_expected = self.takeProfitPips * connection.pip_values[order[2]]
+        total_distance_between_tp_cp_percentage = (tp_minus_cp / total_pip_profit_expected) * 100
         if total_distance_between_tp_cp_percentage <= 10:
             if direction == self.buy_enum:
-                new_take_profit = currentprice + self.takeProfitPips * connection.pip_values[order[2]]
-                new_stop_loss = currentprice - 1/5 * self.stopLossPips * connection.pip_values[order[2]]
-                self.updateOrder(order, new_stop_loss, new_take_profit)
+                new_tp = self.trim_to_6_decimal_places(currentprice + total_pip_profit_expected)
+                new_sl = self.trim_to_6_decimal_places(currentprice - 1/2 * self.tpslratio * total_pip_profit_expected)
+                self.updateOrder(order, new_sl, new_tp)
             elif direction == self.sell_enum:
-                new_take_profit = currentprice - self.takeProfitPips * connection.pip_values[order[2]]
-                new_stop_loss = currentprice + 1/5 * self.stopLossPips * connection.pip_values[order[2]]
-                self.updateOrder(order, new_stop_loss, new_take_profit)
+                new_tp = self.trim_to_6_decimal_places(currentprice - total_pip_profit_expected)
+                new_sl = self.trim_to_6_decimal_places(currentprice + 1/2 * self.tpslratio * total_pip_profit_expected)
+                self.updateOrder(order, new_sl, new_tp)
         # Move stop loss closer to take profit if >66% of the way
-        elif percentage_above_sl >= 66: 
+        elif cp_movement_in_percentage >= 50: 
             if direction == self.buy_enum:
-                new_stop_loss = stop_loss + 1/3 * total_pip_profit_expected
-                self.updateOrder(order, new_stop_loss)
+                new_sl = self.trim_to_6_decimal_places(sl + self.tpslratio * tp_minus_cp)
+                self.updateOrder(order, new_sl)
             elif direction == self.sell_enum:
-                new_stop_loss = stop_loss - 1/3 * total_pip_profit_expected
-                self.updateOrder(order, new_stop_loss)
+                new_sl = self.trim_to_6_decimal_places(sl - self.tpslratio * tp_minus_cp)
+                self.updateOrder(order, new_sl) 
         return True
 
 rocketobj = RayOfLight()
