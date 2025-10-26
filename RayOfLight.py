@@ -16,6 +16,7 @@ import connection
 from decimal import Decimal, ROUND_DOWN
 import joblib
 import sqlite3
+import ta # technical analysis library
 
 
 class RayOfLight:
@@ -32,8 +33,8 @@ class RayOfLight:
     active_order = 0
 
     """TP/SL Parameters"""
-    tpslratio = 1/5
-    takeProfitPips = 10
+    tpslratio = 1/3
+    takeProfitPips = 30
     stopLossPips = takeProfitPips * tpslratio
 
     def __init__(self):
@@ -302,48 +303,71 @@ class RayOfLight:
 
     # Define the trading strategy using SMA and Bollinger Bands
     def trading_strategy(self,granularity, instrument, pip_value):
-        data = self.get_historical_data(instrument, count=200, granularity=granularity)
+        data15 = self.get_historical_data(instrument, count=200, granularity='M15')
+        dataM2 = self.get_historical_data(instrument, count=200, granularity='M2')
+        dataM1 = self.get_historical_data(instrument, count=200, granularity='M1')
 
-        ema_short = self.calculate_ema(data, 'close', 15)
-        ema_medium = self.calculate_ema(data, 'close', 25)
-        ema_long = self.calculate_ema(data, 'close', 35)
+        ema_short = self.calculate_ema(dataM2, 'close', 15)
+        ema_medium = self.calculate_ema(dataM2, 'close', 25)
+        ema_long = self.calculate_ema(dataM2, 'close', 35)
 
-        ema_rsi = self.calculate_rsi(data)
+        ema_rsi = self.calculate_rsi(data15)
 
-        data_close = data['close']
+        # data_close = data15['close']
 
-        smma21 = self.calculate_smma(data_close,21)
-        smma50 = self.calculate_smma(data_close,50)
-        smma200 = self.calculate_smma(data_close,200)
+        # smma21 = self.calculate_smma(data_close,21)
+        # smma50 = self.calculate_smma(data_close,50)
+        # smma200 = self.calculate_smma(data_close,200)
 
 
 
-        confirm_volume = self.confirm_volume(data)
+        confirm_volume = self.confirm_volume(data15)
         
         avg_slope_short_ema = self.calculate_average_slope(ema_short.tail(50).reset_index(drop=True), pip_value=pip_value, N=3, M=3)
         avg_slope_medium_ema = self.calculate_average_slope(ema_medium.tail(50).reset_index(drop=True), pip_value=pip_value, N=3, M=4)
         avg_slope_long_ema = self.calculate_average_slope(ema_long.tail(50).reset_index(drop=True), pip_value=pip_value, N=5, M=5)
 
-        current_price = data['close'].iloc[-1]
-
+        current_price = dataM2['close'].iloc[-1]
+        # print("current_price", current_price)
+        # sys.exit()
+        # self.launch_trade(current_price, self.buy_enum, instrument, pip_value)
+        # sys.exit()
+        
         rsi = ema_rsi.iloc[-1]
 
+        # dataForVolatilityCheck = self.get_historical_data(instrument, count=14, granularity='M15')
+        atr = ta.volatility.AverageTrueRange(high=dataM1['high'], low=dataM1['low'], close=dataM1['close'], window=6)
+        dataM1['atr'] = atr.average_true_range()
+        # Define your own threshold
+        # print(pip_value * connection.atrRanges[instrument]['M5'])
+        is_active = dataM1['atr'].iloc[-1] > (pip_value * connection.atrRanges[instrument]['M1'])  # e.g., >8 pips on EURUSD
+        # print('is_active', is_active)
+        # sys.exit()
         volatility_scale_pips = abs(ema_short.iloc[-1] - ema_medium.iloc[-1]) / pip_value
         print(f"Instrument: {instrument} | ema_short: {ema_short.iloc[-1]} | ema_medium: {ema_medium.iloc[-1]} | ema_long: {ema_long.iloc[-1]} | volatility_scale_pips: {volatility_scale_pips} |"
       f"avg_slope_short_ema: {avg_slope_short_ema} | avg_slope_medium_ema: {avg_slope_medium_ema} | avg_slope_long_ema: {avg_slope_long_ema} | RSI: {rsi} | confirm_volume: {confirm_volume} | current_price: {current_price} |"
-      f"current_price: {current_price}")       
+      f"current_price: {current_price} | current_hour : {dataM1['time'].iloc[-1]} | dataM2: {dataM1['atr'].iloc[-1]} | is_active: {is_active} ")       
 
-        if ((ema_short.iloc[-1] > ema_medium.iloc[-1] > ema_long.iloc[-1]) and volatility_scale_pips >= 4):
-            detect_bullish_patterns = self.detect_bullish_patterns(data.tail(5).reset_index(drop=True))
-            if(detect_bullish_patterns):
-                # print(detect_bullish_patterns)
-                self.launch_trade(current_price,self.buy_enum, instrument, pip_value)
+        if ((ema_short.iloc[-1] > ema_medium.iloc[-1] > ema_long.iloc[-1]) and is_active and (dataM2['low'].iloc[-1] > ema_short.iloc[-1])):
+            self.launch_trade(current_price, self.buy_enum, instrument, pip_value)
+            # detect_bullish_patterns = self.detect_bullish_patterns(dataM1.tail(5).reset_index(drop=True))
+            # print('detect_bullish_patterns',detect_bullish_patterns)
+            # if(detect_bullish_patterns):
+            #     self.launch_trade(current_price, self.buy_enum, instrument, pip_value)
 
-        elif ((ema_short.iloc[-1] < ema_medium.iloc[-1] < ema_long.iloc[-1]) and volatility_scale_pips >= 4):
-            detect_bearish_patterns = self.detect_bearish_patterns(data.tail(5).reset_index(drop=True))
-            if(detect_bearish_patterns):
-                # print(detect_bearish_patterns)
-                self.launch_trade(current_price,self.sell_enum, instrument, pip_value)
+        elif ((ema_short.iloc[-1] < ema_medium.iloc[-1] < ema_long.iloc[-1]) and is_active and (dataM2['high'].iloc[-1] < ema_short.iloc[-1])):
+            self.launch_trade(current_price, self.sell_enum, instrument, pip_value)
+            # detect_bearish_patterns = self.detect_bearish_patterns(dataM1.tail(5).reset_index(drop=True))
+            # print('detect_bearish_patterns', detect_bearish_patterns)
+            # if(detect_bearish_patterns):
+            #     self.launch_trade(current_price, self.sell_enum, instrument, pip_value)
+ 
+        # detect_bullish_patterns = self.detect_bullish_patterns(dataM5.tail(5).reset_index(drop=True))
+        # detect_bearish_patterns = self.detect_bearish_patterns(dataM5.tail(5).reset_index(drop=True))
+        # if(detect_bullish_patterns):
+        #         self.launch_trade(current_price,self.buy_enum, instrument, pip_value)
+        # elif(detect_bearish_patterns):
+        #         self.launch_trade(current_price,self.sell_enum, instrument, pip_value)
 
     def checkOrderActive(self):
         response = {'order': None, 'orderResponse': None}
@@ -357,6 +381,8 @@ class RayOfLight:
                 print(f"API Error: {e}")
                 # Optionally log to a file
             orderResponse = request.response
+            # print   ("orderResponse", orderResponse)
+            # sys.exit()
             # Defensive validation: ensure expected keys exist and are non-empty.
             if not isinstance(orderResponse, dict):
                 raise RuntimeError(f"Unexpected orderResponse (not a dict): {orderResponse}")
@@ -520,15 +546,15 @@ class RayOfLight:
         if new_tp is not None:
             cursor.execute('''
                 UPDATE orders
-                SET status = ?, stop_loss = ?, take_profit = ?, last_transaction_id = ?
+                SET status = ?, take_profit = ?, price = ?
                 WHERE last_transaction_id = ? AND id = ?
-            ''', (status, new_sl, new_tp, last_transaction_id, trade_order_id, id))
+            ''', (status, new_tp, price, trade_order_id, id))
         elif new_sl is not None:
             cursor.execute('''
                 UPDATE orders
-                SET status = ?, stop_loss = ?, last_transaction_id = ?
+                SET status = ?, stop_loss = ?, price = ?
                 WHERE last_transaction_id = ? AND id = ?
-            ''', (status, new_sl, last_transaction_id, trade_order_id, id))
+            ''', (status, new_sl, price, trade_order_id, id))
         elif price is not None:
             cursor.execute('''
                 UPDATE orders
@@ -538,9 +564,9 @@ class RayOfLight:
         else:
             cursor.execute('''
                 UPDATE orders
-                SET status = ?, last_transaction_id = ?
+                SET status = ?
                 WHERE last_transaction_id = ? AND id = ?
-            ''', (status, last_transaction_id, trade_order_id, id))
+            ''', (status, trade_order_id, id))
         conn.commit()
         conn.close()
 
@@ -567,7 +593,7 @@ class RayOfLight:
         cursor.close()
         conn.close()
     
-    def updateOrder(self, order, new_stop_loss_price, new_take_profit_price=None):
+    def updateOrder(self, order, new_stop_loss_price=None, new_take_profit_price=None, new_price=None):
         
         """
         request = OrderDetails(accountID=self.account_id, orderID=order[1])
@@ -584,10 +610,6 @@ class RayOfLight:
                 "takeProfit": {
                     "timeInForce": "GTC",
                     "price": str(new_take_profit_price)
-                },
-                "stopLoss": {
-                    "timeInForce": "GTC",
-                    "price": str(new_stop_loss_price)
                 }
             }
         else:
@@ -601,47 +623,80 @@ class RayOfLight:
         response = TradeCRCDO(accountID=self.account_id, tradeID=order[10], data=data)
         try:
             response = client.request(response)
+            print("Update Order Response:", response)
         except Exception as e:
             print(f"API Error: {e}")
             # Optionally log to a file
             #
-        self.update_order_in_local_db(order[0], order[1], self.order_status_pending, None, new_stop_loss_price, new_take_profit_price, response['lastTransactionID'])
-        return response.response
+        self.update_order_in_local_db(order[0], order[1], self.order_status_pending, new_price, new_stop_loss_price, new_take_profit_price, response['lastTransactionID'])
+        return response
 
     def monitor(self, order, orderResponse):
         """
         Monitors an active order and moves stop loss closer to take profit when gain > 66%.
         """
-        currentprice = float(orderResponse['order']['price'])
+        dataM1 = self.get_historical_data(order[2], count=1, granularity='M1')
+        currentprice = dataM1['close'].iloc[-1]
+        print('order', order) 
+        print('orderResponse', orderResponse) 
+        print('currentprice', currentprice) 
+        # sys.exit()
+        # new_sl = float(order[7]) - 0.0001
+        # self.updateOrder(order, new_sl)
+        # sys.exit()
         # trade_order_id = order[1]
         direction = order[5]
+        ip = float(order[4])
         tp = float(order[6])
         sl = float(order[7])
+        fullRange = abs(tp - sl)
         tp_minus_cp = abs(tp - currentprice)
         cp_minus_sl = abs(currentprice - sl)
         cp_movement_in_percentage = (cp_minus_sl / tp_minus_cp) * 100
 
+        print('orderResponse', orderResponse)
+        print('order', order)
+        print('sl', sl)
+        print('currentprice', currentprice)
+        print('tp_minus_cp', tp_minus_cp)
+        print('cp_minus_sl', cp_minus_sl)
+        print('cp_movement_in_percentage', cp_movement_in_percentage)
 
         total_pip_profit_expected = self.takeProfitPips * connection.pip_values[order[2]]
         total_distance_between_tp_cp_percentage = (tp_minus_cp / total_pip_profit_expected) * 100
-        if total_distance_between_tp_cp_percentage <= 10:
-            if direction == self.buy_enum:
-                new_tp = self.trim_to_6_decimal_places(currentprice + total_pip_profit_expected)
-                new_sl = self.trim_to_6_decimal_places(currentprice - 1/2 * self.tpslratio * total_pip_profit_expected)
-                self.updateOrder(order, new_sl, new_tp)
-            elif direction == self.sell_enum:
-                new_tp = self.trim_to_6_decimal_places(currentprice - total_pip_profit_expected)
-                new_sl = self.trim_to_6_decimal_places(currentprice + 1/2 * self.tpslratio * total_pip_profit_expected)
-                self.updateOrder(order, new_sl, new_tp)
-        # Move stop loss closer to take profit if >66% of the way
-        elif cp_movement_in_percentage >= 50: 
-            if direction == self.buy_enum:
-                new_sl = self.trim_to_6_decimal_places(sl + self.tpslratio * tp_minus_cp)
-                self.updateOrder(order, new_sl)
-            elif direction == self.sell_enum:
-                new_sl = self.trim_to_6_decimal_places(sl - self.tpslratio * tp_minus_cp)
-                self.updateOrder(order, new_sl) 
+        print('total_distance_between_tp_cp_percentage', total_distance_between_tp_cp_percentage)
+        print('tp_minus_cp', tp_minus_cp)
+        print('total_pip_profit_expected', total_pip_profit_expected)
+        print('cp_movement_in_percentage', cp_movement_in_percentage)
+
+        print('total_distance_between_tp_cp_percentage', total_distance_between_tp_cp_percentage)
+        # sys.exit()
+        new_tp = None
+        new_sl = None
+        new_price = None
+
+        twenty_percent_of_fullRange = 0.20 * fullRange
+        if direction == self.buy_enum:
+            ipplus = ip + twenty_percent_of_fullRange
+            if (currentprice >= ipplus) and ipplus < tp:
+                new_sl = sl + twenty_percent_of_fullRange
+                new_price = currentprice
+            elif ipplus >= tp and currentprice > ip:
+                new_price = currentprice
+                new_tp = currentprice + total_pip_profit_expected
+        elif direction == self.sell_enum:
+            ipminus = ip - twenty_percent_of_fullRange
+            if (currentprice <= ipminus) and ipminus > tp:
+                new_sl = sl - twenty_percent_of_fullRange
+                new_price = currentprice
+            elif ipminus <= tp and currentprice < ip:
+                new_price = currentprice
+                new_tp = currentprice - total_pip_profit_expected
+
+
+        self.updateOrder(order, new_sl, new_tp, new_price)
         return True
+        
 
 rocketobj = RayOfLight()
 i = 0
@@ -649,20 +704,22 @@ while True:
     time.sleep(1)
     i += 1
     order = rocketobj.checkOrderActive()
+    # print("order", order)
+    # sys.exit()
     # When order is active we need to track/monitor/update the order
     if(order['order'] != None and order['orderResponse'] != None): 
         #track that order
         rocketobj.monitor(order['order'], order['orderResponse'])
     # Order is not active
     else: 
-        rocketobj.run_bot('M30')
+        rocketobj.run_bot('M15')
         # rocketobj.run_bot('M45')
         # rocketobj.run_bot('H1')
     
 
 
     """
-    Order Table Schema
+    Order Table Schema 
     CREATE TABLE orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     last_transaction_id INTEGER (20) NOT NULL,
