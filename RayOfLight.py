@@ -33,9 +33,12 @@ class RayOfLight:
     active_order = 0
 
     """TP/SL Parameters"""
-    tpslratio = 1/3
-    takeProfitPips = 30
+    tpslratio = 1
+    takeProfitPips = 3
     stopLossPips = takeProfitPips * tpslratio
+
+    trends = {0: 'uptrend', 1: 'downtrend', 2: 'sideways', 4: 'strong_uptrend', 5: 'strong_downtrend'}
+    higher_timeframe_trend = 1
 
     def __init__(self):
         """
@@ -91,10 +94,11 @@ class RayOfLight:
         """
         data = self.get_historical_data(instrument, count=1, granularity='S5')
         currentprice = data['close'].iloc[-1]
-        takeprofit = self.calculateTakeProfit(order_type, self.takeProfitPips, currentprice, pip_value)
-        stoploss = self.calculateStopLoss(order_type, self.stopLossPips, currentprice, pip_value)
-        # print(takeprofit)
-        # print(stoploss)
+        takeprofit = str(self.trim_to_6_decimal_places(abs(self.takeProfitPips * pip_value)))
+        stoploss = str(self.trim_to_6_decimal_places(abs(self.stopLossPips * pip_value)))
+        # stoploss = self.calculateStopLoss(order_type, self.stopLossPips, currentprice, pip_value)
+        print(takeprofit)
+        print(stoploss)
         # print(currentprice)
         # print(currentprice)
         # sys.exit()
@@ -107,11 +111,17 @@ class RayOfLight:
                 "type": "MARKET",
                 "positionFill": "DEFAULT",
                 "stopLossOnFill": {
-                    "price": str(stoploss)  # Stop Loss below market price
+                    "distance": stoploss  # Stop Loss below market price
                 },
                 "takeProfitOnFill": {
-                    "price": str(takeprofit)  # Take Profit above market price
-                }
+                    "distance": takeprofit  # Take Profit above market price
+                },
+                # "guaranteedStopLossOnFill": {
+                #     "price": str(stoploss)  # Guaranteed Stop Loss slightly beyond regular SL
+                # },
+                # "trailingStopLossOnFill": {
+                #     "distance": str(self.trim_to_6_decimal_places(abs(self.stopLossPips * pip_value)))
+                # },
             }
         }
         # print(data)
@@ -122,6 +132,7 @@ class RayOfLight:
 
         # response = self.client.request(endpoints.orders.OrderCreate(accountID=self.account_id, data=data))
         response = OrderCreate(accountID=self.account_id, data=data)
+        print("response", response) 
         return client.request(response)
         # return response
     
@@ -183,6 +194,7 @@ class RayOfLight:
             print("🔼 BUY signal!")
             # print(currentvalue)
             resp = self.place_order('buy', 10000, instrument, pip_value)  # Buy 10000 units
+            print("resp", resp)
             if(resp['lastTransactionID']):
                 self.insert_order(
                     int(resp['lastTransactionID']),
@@ -190,8 +202,8 @@ class RayOfLight:
                     resp['orderCreateTransaction']['units'], 
                     resp['orderFillTransaction']['price'], 
                     self.buy_enum, 
-                    resp['orderCreateTransaction']['takeProfitOnFill']['price'], 
-                    resp['orderCreateTransaction']['stopLossOnFill']['price'], 
+                    resp['orderCreateTransaction']['takeProfitOnFill']['distance'], 
+                    resp['orderCreateTransaction']['stopLossOnFill']['distance'], 
                     self.order_status_pending,
                     resp['orderFillTransaction']['id']
                 )
@@ -202,11 +214,12 @@ class RayOfLight:
             resp = self.place_order('sell', 10000, instrument, pip_value)  # Buy 1000 units
             self.insert_order(
                 int(resp['lastTransactionID']), 
-                instrument, resp['orderCreateTransaction']['units'], 
+                instrument, 
+                resp['orderCreateTransaction']['units'], 
                 resp['orderFillTransaction']['price'], 
-                self.buy_enum, 
-                resp['orderCreateTransaction']['takeProfitOnFill']['price'], 
-                resp['orderCreateTransaction']['stopLossOnFill']['price'], 
+                self.sell_enum, 
+                resp['orderCreateTransaction']['takeProfitOnFill']['distance'], 
+                resp['orderCreateTransaction']['stopLossOnFill']['distance'], 
                 self.order_status_pending, 
                 resp['orderFillTransaction']['id'])
             self.active_order = int(resp['lastTransactionID']) if (int(resp['lastTransactionID']) > 0) else 0
@@ -303,15 +316,21 @@ class RayOfLight:
 
     # Define the trading strategy using SMA and Bollinger Bands
     def trading_strategy(self,granularity, instrument, pip_value):
-        data15 = self.get_historical_data(instrument, count=200, granularity='M15')
-        dataM2 = self.get_historical_data(instrument, count=200, granularity='M2')
+        dataM15 = self.get_historical_data(instrument, count=200, granularity='M15')
+        dataM30 = self.get_historical_data(instrument, count=200, granularity='M30')
         dataM1 = self.get_historical_data(instrument, count=200, granularity='M1')
 
-        ema_short = self.calculate_ema(dataM2, 'close', 15)
-        ema_medium = self.calculate_ema(dataM2, 'close', 25)
-        ema_long = self.calculate_ema(dataM2, 'close', 35)
+        ema_shortM30 = self.calculate_ema(dataM30, 'close', 15)
+        ema_mediumM30 = self.calculate_ema(dataM30, 'close', 25)
+        ema_longM30 = self.calculate_ema(dataM30, 'close', 35)
 
-        ema_rsi = self.calculate_rsi(data15)
+        ema_shortM15 = self.calculate_ema(dataM15, 'close', 15)
+        ema_mediumM15 = self.calculate_ema(dataM15, 'close', 25)
+        ema_longM15 = self.calculate_ema(dataM15, 'close', 35)
+
+        ema_M1 = self.calculate_ema(dataM1, 'close', 20)
+
+        ema_rsi = self.calculate_rsi(dataM1)
 
         # data_close = data15['close']
 
@@ -321,13 +340,13 @@ class RayOfLight:
 
 
 
-        confirm_volume = self.confirm_volume(data15)
+        confirm_volume = self.confirm_volume(dataM15)
         
-        avg_slope_short_ema = self.calculate_average_slope(ema_short.tail(50).reset_index(drop=True), pip_value=pip_value, N=3, M=3)
-        avg_slope_medium_ema = self.calculate_average_slope(ema_medium.tail(50).reset_index(drop=True), pip_value=pip_value, N=3, M=4)
-        avg_slope_long_ema = self.calculate_average_slope(ema_long.tail(50).reset_index(drop=True), pip_value=pip_value, N=5, M=5)
+        avg_slope_short_ema = self.calculate_average_slope(ema_shortM30.tail(50).reset_index(drop=True), pip_value=pip_value, N=3, M=3)
+        avg_slope_medium_ema = self.calculate_average_slope(ema_mediumM30.tail(50).reset_index(drop=True), pip_value=pip_value, N=3, M=4)
+        avg_slope_long_ema = self.calculate_average_slope(ema_longM30.tail(50).reset_index(drop=True), pip_value=pip_value, N=5, M=5)
 
-        current_price = dataM2['close'].iloc[-1]
+        current_price = dataM1['close'].iloc[-1]
         # print("current_price", current_price)
         # sys.exit()
         # self.launch_trade(current_price, self.buy_enum, instrument, pip_value)
@@ -339,35 +358,35 @@ class RayOfLight:
         atr = ta.volatility.AverageTrueRange(high=dataM1['high'], low=dataM1['low'], close=dataM1['close'], window=6)
         dataM1['atr'] = atr.average_true_range()
         # Define your own threshold
-        # print(pip_value * connection.atrRanges[instrument]['M5'])
+        print(dataM1['atr'].iloc[-1] > (pip_value * connection.atrRanges[instrument]['M1']))
+        print(dataM1['atr'].iloc[-1])
+        print(pip_value)
+        print(connection.atrRanges[instrument]['M1'])
+        print(pip_value * connection.atrRanges[instrument]['M5'])
         is_active = dataM1['atr'].iloc[-1] > (pip_value * connection.atrRanges[instrument]['M1'])  # e.g., >8 pips on EURUSD
         # print('is_active', is_active)
         # sys.exit()
-        volatility_scale_pips = abs(ema_short.iloc[-1] - ema_medium.iloc[-1]) / pip_value
-        print(f"Instrument: {instrument} | ema_short: {ema_short.iloc[-1]} | ema_medium: {ema_medium.iloc[-1]} | ema_long: {ema_long.iloc[-1]} | volatility_scale_pips: {volatility_scale_pips} |"
+        volatility_scale_pips = abs(ema_shortM30.iloc[-1] - ema_mediumM30.iloc[-1]) / pip_value
+        print(f"Instrument: {instrument} | ema_shortM30: {ema_shortM30.iloc[-1]} | ema_mediumM30: {ema_mediumM30.iloc[-1]} | ema_longM30: {ema_longM30.iloc[-1]} | volatility_scale_pips: {volatility_scale_pips} |"
       f"avg_slope_short_ema: {avg_slope_short_ema} | avg_slope_medium_ema: {avg_slope_medium_ema} | avg_slope_long_ema: {avg_slope_long_ema} | RSI: {rsi} | confirm_volume: {confirm_volume} | current_price: {current_price} |"
-      f"current_price: {current_price} | current_hour : {dataM1['time'].iloc[-1]} | dataM2: {dataM1['atr'].iloc[-1]} | is_active: {is_active} ")       
+      f"current_price: {current_price} | current_hour : {dataM1['time'].iloc[-1]} | dataM1: {dataM1['atr'].iloc[-1]} | is_active: {is_active} ")        
 
-        if ((ema_short.iloc[-1] > ema_medium.iloc[-1] > ema_long.iloc[-1]) and is_active and (dataM2['low'].iloc[-1] > ema_short.iloc[-1])):
-            self.launch_trade(current_price, self.buy_enum, instrument, pip_value)
+        # Use 1-minute pullback detectors before launching a trade
+        if ((ema_shortM30.iloc[0] > ema_mediumM30.iloc[0] > ema_longM30.iloc[0]) and (ema_shortM15.iloc[0] > ema_mediumM15.iloc[0] > ema_longM15.iloc[0]) and is_active):
+            if (dataM1['close'].iloc[-1] < ema_M1.iloc[-1] and ema_rsi.iloc[-1] < 40) or (dataM1['close'].iloc[-2] < ema_M1.iloc[-2] and ema_rsi.iloc[-2] < 40):
+                if dataM1['close'].iloc[0] > ema_M1.iloc[0] and ema_rsi.iloc[0] > 50:
+                    self.launch_trade(current_price, self.buy_enum, instrument, pip_value)
+            # pullback_buy = self.check_pullback_for_buy(dataM1)
             # detect_bullish_patterns = self.detect_bullish_patterns(dataM1.tail(5).reset_index(drop=True))
-            # print('detect_bullish_patterns',detect_bullish_patterns)
-            # if(detect_bullish_patterns):
-            #     self.launch_trade(current_price, self.buy_enum, instrument, pip_value)
+            # if pullback_buy.get('is_pullback') or detect_bullish_patterns:
 
-        elif ((ema_short.iloc[-1] < ema_medium.iloc[-1] < ema_long.iloc[-1]) and is_active and (dataM2['high'].iloc[-1] < ema_short.iloc[-1])):
-            self.launch_trade(current_price, self.sell_enum, instrument, pip_value)
+        elif ((ema_shortM30.iloc[0] < ema_mediumM30.iloc[0] < ema_longM30.iloc[0]) and (ema_shortM15.iloc[0] < ema_mediumM15.iloc[0] < ema_longM15.iloc[0]) and is_active):
+            if (dataM1['close'].iloc[-1] > ema_M1.iloc[-1] and ema_rsi.iloc[-1] > 60) or (dataM1['close'].iloc[-2] > ema_M1.iloc[-2] and ema_rsi.iloc[-2] > 60):
+                if dataM1['close'].iloc[0] < ema_M1.iloc[0] and ema_rsi.iloc[0] < 50:
+                    self.launch_trade(current_price, self.sell_enum, instrument, pip_value)
+            # pullback_sell = self.check_pullback_for_sell(dataM1)
             # detect_bearish_patterns = self.detect_bearish_patterns(dataM1.tail(5).reset_index(drop=True))
-            # print('detect_bearish_patterns', detect_bearish_patterns)
-            # if(detect_bearish_patterns):
-            #     self.launch_trade(current_price, self.sell_enum, instrument, pip_value)
- 
-        # detect_bullish_patterns = self.detect_bullish_patterns(dataM5.tail(5).reset_index(drop=True))
-        # detect_bearish_patterns = self.detect_bearish_patterns(dataM5.tail(5).reset_index(drop=True))
-        # if(detect_bullish_patterns):
-        #         self.launch_trade(current_price,self.buy_enum, instrument, pip_value)
-        # elif(detect_bearish_patterns):
-        #         self.launch_trade(current_price,self.sell_enum, instrument, pip_value)
+            # if pullback_sell.get('is_pullback') or detect_bearish_patterns:
 
     def checkOrderActive(self):
         response = {'order': None, 'orderResponse': None}
@@ -513,6 +532,115 @@ class RayOfLight:
         #     patterns.append("Dark Cloud Cover")
 
         return patterns
+
+    def check_pullback_for_buy(self, df, lookback_trend=30, pullback_window=5, max_retracement=0.5, min_retracement=0.02):
+        """
+        Detect a buy-entry pullback on a 1-minute dataframe `df`.
+
+        Heuristic:
+        - Assumes higher-timeframe trend has been confirmed externally.
+        - Finds a recent up-leg in the `lookback_trend` window preceding the last `pullback_window` candles.
+        - Measures retracement from that up-leg's top down to the lowest low in the pullback window.
+        - Confirms a small retracement (between min_retracement and max_retracement) and presence
+          of at least one bullish rejection candle in the pullback window.
+
+        Returns a dict with diagnostic fields and 'is_pullback' boolean.
+        """
+        out = {'is_pullback': False, 'retracement': None, 'prev_low': None, 'prev_high': None, 'pullback_low': None, 'pullback_high': None, 'pullback_bullish_candles': 0}
+
+        if not isinstance(df, pd.DataFrame) or len(df) < (lookback_trend + pullback_window + 1):
+            return out
+
+        # Use completed candles only: if last candle incomplete, drop it
+        if not df.iloc[-1]['complete']:
+            df = df.iloc[:-1]
+            if len(df) < (lookback_trend + pullback_window + 1):
+                return out
+
+        trend_end_idx = len(df) - pullback_window
+        trend_start_idx = max(0, trend_end_idx - lookback_trend)
+        trend_slice = df.iloc[trend_start_idx:trend_end_idx]
+        pullback_slice = df.iloc[-pullback_window:]
+
+        # Determine the prior up-leg
+        prev_low = float(trend_slice['low'].min())
+        prev_high = float(trend_slice['high'].max())
+        pullback_low = float(pullback_slice['low'].min())
+        pullback_high = float(pullback_slice['high'].max())
+
+        total_move = prev_high - prev_low
+        if total_move <= 0:
+            return out
+
+        retracement = (prev_high - pullback_low) / total_move
+
+        bullish_count = int((pullback_slice['close'] > pullback_slice['open']).sum())
+
+        out.update({'retracement': float(retracement), 'prev_low': prev_low, 'prev_high': prev_high, 'pullback_low': pullback_low, 'pullback_high': pullback_high, 'pullback_bullish_candles': bullish_count})
+
+        # Conditions: retracement in allowed band and at least one bullish candle in pullback slice
+        if retracement >= min_retracement and retracement <= max_retracement and bullish_count >= 1:
+            # additional filter: last candle should be bullish or show wick rejection
+            last = pullback_slice.iloc[-1]
+            body = abs(last['close'] - last['open'])
+            upper_wick = last['high'] - max(last['open'], last['close'])
+            lower_wick = min(last['open'], last['close']) - last['low']
+            # Accept either a bullish close or a small upper wick with bullish body
+            if last['close'] > last['open'] or (lower_wick > body * 0.5):
+                out['is_pullback'] = True
+
+        return out
+
+    def check_pullback_for_sell(self, df, lookback_trend=30, pullback_window=5, max_retracement=0.5, min_retracement=0.02):
+        """
+        Detect a sell-entry pullback on a 1-minute dataframe `df`.
+
+        Heuristic mirrors `check_pullback_for_buy` but for down moves.
+        Returns a dict with diagnostic fields and 'is_pullback' boolean.
+        """
+        out = {'is_pullback': False, 'retracement': None, 'prev_low': None, 'prev_high': None, 'pullback_low': None, 'pullback_high': None, 'pullback_bearish_candles': 0}
+
+        if not isinstance(df, pd.DataFrame) or len(df) < (lookback_trend + pullback_window + 1):
+            return out
+
+        if not df.iloc[-1]['complete']:
+            df = df.iloc[:-1]
+            if len(df) < (lookback_trend + pullback_window + 1):
+                return out
+
+        trend_end_idx = len(df) - pullback_window
+        trend_start_idx = max(0, trend_end_idx - lookback_trend)
+        trend_slice = df.iloc[trend_start_idx:trend_end_idx]
+        pullback_slice = df.iloc[-pullback_window:]
+
+        # Determine the prior down-leg
+        prev_low = float(trend_slice['low'].min())
+        prev_high = float(trend_slice['high'].max())
+        pullback_low = float(pullback_slice['low'].min())
+        pullback_high = float(pullback_slice['high'].max())
+
+        total_move = prev_high - prev_low
+        if total_move <= 0:
+            return out
+
+        # retracement measured as upward move from prev_low towards prev_high
+        retracement = (pullback_high - prev_low) / total_move
+
+        bearish_count = int((pullback_slice['close'] < pullback_slice['open']).sum())
+
+        out.update({'retracement': float(retracement), 'prev_low': prev_low, 'prev_high': prev_high, 'pullback_low': pullback_low, 'pullback_high': pullback_high, 'pullback_bearish_candles': bearish_count})
+
+        # Conditions: retracement in allowed band and at least one bearish candle in pullback slice
+        if retracement >= min_retracement and retracement <= max_retracement and bearish_count >= 1:
+            last = pullback_slice.iloc[-1]
+            body = abs(last['close'] - last['open'])
+            upper_wick = last['high'] - max(last['open'], last['close'])
+            lower_wick = min(last['open'], last['close']) - last['low']
+            # Accept either a bearish close or a small lower wick with bearish body
+            if last['close'] < last['open'] or (upper_wick > body * 0.5):
+                out['is_pullback'] = True
+
+        return out
     
     # Main function to run the bot
     def run_bot(self,granularity):
@@ -640,11 +768,7 @@ class RayOfLight:
         print('order', order) 
         print('orderResponse', orderResponse) 
         print('currentprice', currentprice) 
-        # sys.exit()
-        # new_sl = float(order[7]) - 0.0001
-        # self.updateOrder(order, new_sl)
-        # sys.exit()
-        # trade_order_id = order[1]
+
         direction = order[5]
         ip = float(order[4])
         tp = float(order[6])
@@ -670,32 +794,53 @@ class RayOfLight:
         print('cp_movement_in_percentage', cp_movement_in_percentage)
 
         print('total_distance_between_tp_cp_percentage', total_distance_between_tp_cp_percentage)
-        # sys.exit()
+
         new_tp = None
         new_sl = None
         new_price = None
 
-        twenty_percent_of_fullRange = 0.20 * fullRange
-        if direction == self.buy_enum:
-            ipplus = ip + twenty_percent_of_fullRange
-            if (currentprice >= ipplus) and ipplus < tp:
-                new_sl = sl + twenty_percent_of_fullRange
-                new_price = currentprice
-            elif ipplus >= tp and currentprice > ip:
-                new_price = currentprice
+        if tp_minus_cp <= sl/3:
+            new_price = currentprice
+            if direction == self.buy_enum:
                 new_tp = currentprice + total_pip_profit_expected
-        elif direction == self.sell_enum:
-            ipminus = ip - twenty_percent_of_fullRange
-            if (currentprice <= ipminus) and ipminus > tp:
-                new_sl = sl - twenty_percent_of_fullRange
-                new_price = currentprice
-            elif ipminus <= tp and currentprice < ip:
-                new_price = currentprice
+            else:
                 new_tp = currentprice - total_pip_profit_expected
 
-
-        self.updateOrder(order, new_sl, new_tp, new_price)
+            # self.updateOrder(order, new_sl, new_tp, new_price)
         return True
+    
+    def makeTestTrade(self):
+        # candles_request  = instruments()
+        # response = self.client.request(candles_request)
+        # print(response)
+        # sys.exit()
+        rocketobj = RayOfLight()
+        instrument = 'EUR_USD'
+        pipvalue = connection.pip_values[instrument]
+        dataM2 = rocketobj.get_historical_data(instrument, count=1, granularity='M2')
+        # print(dataM2)
+        # current_price = dataM2['close'].iloc[-1]
+        # print("current_price", current_price)
+
+        # order = rocketobj.checkOrderActive()
+        # self.updateOrder(order['order'], None, 1.15512, 1.15310)
+        # sys.exit()
+        resp = self.place_order('buy', 10000, instrument, pipvalue)  # Buy 10000 units
+        print("resp", resp)
+        sys.exit()
+        self.insert_order(
+                    int(resp['lastTransactionID']),
+                    instrument,
+                    resp['orderCreateTransaction']['units'], 
+                    resp['orderFillTransaction']['price'], 
+                    self.buy_enum, 
+                    resp['orderCreateTransaction']['takeProfitOnFill']['price'], 
+                    resp['orderCreateTransaction']['stopLossOnFill']['price'], 
+                    self.order_status_pending,
+                    resp['orderFillTransaction']['id']
+                )
+        print(resp)
+        sys.exit()
         
 
 rocketobj = RayOfLight()
@@ -703,6 +848,9 @@ i = 0
 while True:
     time.sleep(1)
     i += 1
+    # testtrade = rocketobj.makeTestTrade()
+    # print("testTrade", testtrade)
+    # sys.exit()
     order = rocketobj.checkOrderActive()
     # print("order", order)
     # sys.exit()
